@@ -88,6 +88,7 @@ WifiView::WifiView(Application &app, WifiService &service, bool welcome)
         data->state = s.down_ ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
     });
     draft_ = decodeWifi(app.config().network);
+    language_ = app.config().setup["language"] | "ru";
     revision_ = app.config().revision;
     layoutRevision_ = app.config().layout.revision;
     status_ = service_.status();
@@ -181,7 +182,8 @@ lv_obj_t *WifiView::button(lv_obj_t *parent, int x, int y, int w, int h, const s
 }
 void WifiView::heading(const std::string &title, const std::string &subtitle) {
     label(root_, 30, 20, 100, "USC", 28, accent);
-    label(root_, 142, 22, 590, title, 28);
+    auto *caption = label(root_, 142, 22, 480, title, 28);
+    lv_label_set_long_mode(caption, LV_LABEL_LONG_DOT);
     label(root_, 30, 67, 740, subtitle, 22, muted);
 }
 void WifiView::edit(unsigned field, Page back) {
@@ -300,10 +302,20 @@ void WifiView::action(int id) {
     case 18:
         setPage(keyboardReturn_);
         break;
-    case 19:
-        language_ = language_ == "ru" ? "en" : "ru";
+    case 21:
+    case 22: {
+        const bool ru = id == 21;
+        if (!app_.saveLanguage(ru ? "ru" : "en", revision_, error_)) {
+            dirty_ = true;
+            break;
+        }
+        revision_ = app_.config().revision;
+        language(ru);
+        if (languageChanged_)
+            languageChanged_(ru);
         dirty_ = true;
         break;
+    }
     case 20:
         if (hasWidgets() || (closed_ && setupCompleted(app_.config()))) {
             hide();
@@ -343,7 +355,6 @@ void WifiView::build() {
     }
     if (page_ == Page::Home || page_ == Page::Guide) {
         label(root_, 32, 22, 180, "USC", 36, accent);
-        button(root_, 687, 25, 80, 40, language_ == "ru" ? "EN" : "RU", 19);
         auto *card = box(520, 112, 248, 300);
         label(card, 20, 20, 210, tr("Точка доступа", "Access point"), 22, accent);
         label(card, 20, 66, 210, status_.apSsid.empty() ? "USC" : status_.apSsid, 22);
@@ -456,8 +467,8 @@ void WifiView::build() {
         const char *ru[] = {"Имя сети", "Пароль Wi-Fi", "IP-адрес", "Маска подсети", "Шлюз", "DNS"};
         const char *en[] = {"Network name", "Wi-Fi password", "IP address",
                             "Subnet mask",  "Gateway",        "DNS"};
-        label(root_, 30, 16, 600, language_ == "ru" ? ru[field_] : en[field_], 28);
-        button(root_, 660, 12, 110, 44, tr("Готово", "Done"), 18, true);
+        label(root_, 30, 16, 480, language_ == "ru" ? ru[field_] : en[field_], 28);
+        button(root_, 528, 12, 100, 44, tr("Готово", "Done"), 18, true);
         textarea_ =
             formTextArea(root_, &font28, 30, 76, 740,
                          field_ == 0   ? 32
@@ -506,6 +517,8 @@ void WifiView::build() {
         button(root_, 30, 405, 250, 48, tr("Вернуться", "Go back"), 14);
         button(root_, 385, 405, 385, 48, tr("Сохранить подключение", "Keep connection"), 15, true);
     }
+    button(root_, 640, 12, 62, 46, "RU", 21, russian());
+    button(root_, 714, 12, 62, 46, "EN", 22, !russian());
     if (!error_.empty() && page_ != Page::Connecting && page_ != Page::Home && page_ != Page::Guide)
         label(root_, 30, 370, 740, message(error_, language_ == "ru"), 18, 0xf3b16a);
 }
@@ -513,8 +526,10 @@ void WifiView::render(Millis now) {
     now_ = now;
     if (layoutRevision_ != app_.config().layout.revision) {
         layoutRevision_ = app_.config().layout.revision;
-        if (page_ == Page::Home || page_ == Page::Guide)
+        if (page_ == Page::Home || page_ == Page::Guide) {
+            revision_ = app_.config().revision;
             dirty_ = true;
+        }
     }
     if (down_ && elapsed(now, lastInput_, 150))
         cancelInput();

@@ -40,6 +40,7 @@ class WifiView {
     };
     std::vector<std::unique_ptr<Action>> actions_;
     std::function<void()> saved_, closed_;
+    std::function<void(bool)> languageChanged_;
     bool settingsNavigation_ = false;
     const char *tr(const char *ru, const char *en) const;
     bool hasWidgets() const;
@@ -63,6 +64,8 @@ class WifiView {
         closed_ = std::move(callback);
     }
     void language(bool ru) {
+        if (russian() == ru)
+            return;
         language_ = ru ? "ru" : "en";
         dirty_ = true;
     }
@@ -83,6 +86,9 @@ class WifiView {
     void cancelInput();
     bool inputDown() const {
         return down_;
+    }
+    void onLanguage(std::function<void(bool)> callback) {
+        languageChanged_ = std::move(callback);
     }
     bool visible() const {
         return page_ != Page::Hidden;

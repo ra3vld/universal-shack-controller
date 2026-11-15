@@ -413,7 +413,7 @@ void SetupView::buildRestartPage() {
 }
 void SetupView::buildKeyboardPage() {
     title(secret_ ? tr("Пароль / ключ", "Password / key") : tr("Ввод значения", "Enter a value"));
-    button(root_, 660, 12, 116, 46, tr("Готово", "Done"), 100, true);
+    button(root_, 528, 12, 100, 46, tr("Готово", "Done"), 100, true);
     textarea_ = formTextArea(root_, &panel_font_28, 24, 82, 752, numeric_ ? 5 : 128,
                              editing_ ? *editing_ : "", numeric_ ? "0123456789" : nullptr,
                              secret_ && !showSecret_);

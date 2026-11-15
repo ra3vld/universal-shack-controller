@@ -41,6 +41,7 @@ class Application {
         : store_(storage), factory_(factory), boot_(boot) {}
     bool begin(Millis, std::string &);
     bool saveWifi(const WifiSettings &, uint32_t expectedRevision, Millis, std::string &);
+    bool saveLanguage(std::string_view, uint32_t expectedRevision, std::string &);
     bool saveSetup(Configuration, uint32_t expectedRevision, Millis, std::string &);
     bool restartRequested() const {
         return restartRequested_;

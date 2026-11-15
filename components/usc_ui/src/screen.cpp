@@ -167,6 +167,12 @@ void Screen::attachSetup(MqttService &mqtt, DiscoveryService &discovery) {
         wifi_->settingsNavigation(true);
         wifi_->language(std::string_view(app_.config().setup["language"] | "ru") == "ru");
     }
+    setup_->onLanguage([this](bool ru) {
+        if (wifi_)
+            wifi_->language(ru);
+    });
+    if (wifi_)
+        wifi_->onLanguage([this](bool ru) { setup_->language(ru); });
     setup_->onWifi([this] {
         if (wifi_)
             wifi_->open();
@@ -184,6 +190,7 @@ void Screen::attachSetup(MqttService &mqtt, DiscoveryService &discovery) {
                 setup_->mainScreen();
         });
     if (setupCompleted(app_.config()) || hasWidgets(app_.config().layout)) {
+        wizardStarted_ = hasWidgets(app_.config().layout);
         if (wifi_)
             wifi_->hide();
         setup_->mainScreen();
@@ -508,6 +515,9 @@ void Screen::render(Millis now) {
         if (layout_.pages[page_].widgets.empty())
             page_ = firstWidgetPage(layout_);
         viewport_.set(layout_.pages[page_], width_, height_);
+        if (setup_ && !app_.setupEditing() && (!wifi_ || !wifi_->visible()) &&
+            (!setup_->visible() || setup_->currentPage() == SetupView::Page::Dashboard))
+            setup_->mainScreen();
     }
     event(router_.expire(now), now);
     lv_tick_inc(now - previous_);

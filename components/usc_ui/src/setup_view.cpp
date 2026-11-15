@@ -105,6 +105,7 @@ void SetupView::touch(const Touch &t) {
     lv_indev_read(pointer_);
 }
 void SetupView::openMenu() {
+    app_.setupEditing(false);
     error_.clear();
     page(Page::Menu);
 }
@@ -132,6 +133,7 @@ void SetupView::addDevice() {
 }
 void SetupView::finish() {
     discovery_.cancel();
+    coordinator_.edit().setup["language"] = ru_ ? "ru" : "en";
     if (!coordinator_.finish(now_, error_)) {
         if (error_ == "config_conflict")
             page(Page::Conflict);
@@ -216,7 +218,10 @@ lv_obj_t *SetupView::list() {
 }
 void SetupView::title(const std::string &text) {
     label(root_, 28, 20, 100, "USC", 28, accent);
-    label(root_, 140, 20, 635, text, 28);
+    auto *caption = label(root_, 140, 20, page_ == Page::Keyboard ? 380 : 480, text, 28);
+    lv_label_set_long_mode(caption, LV_LABEL_LONG_DOT);
+    button(root_, 640, 12, 62, 46, "RU", 120, ru_);
+    button(root_, 714, 12, 62, 46, "EN", 121, !ru_);
 }
 void SetupView::footer(int back, const std::string &left, int next, const std::string &right) {
     if (back)
@@ -302,6 +307,22 @@ void SetupView::action(int id) {
         return;
     }
     switch (id) {
+    case 120:
+    case 121: {
+        const bool ru = id == 120;
+        if (app_.setupEditing()) {
+            coordinator_.edit().setup["language"] = ru ? "ru" : "en";
+        } else if (!app_.saveLanguage(ru ? "ru" : "en", app_.config().revision, error_)) {
+            dirty_ = true;
+            break;
+        }
+        language(ru);
+        dirty_ = true;
+        if (languageChanged_)
+            languageChanged_(ru);
+        break;
+    }
+
     case 1:
         begin(true);
         break;
@@ -326,7 +347,7 @@ void SetupView::action(int id) {
         page(Page::Devices);
         break;
     case 8:
-        page(Page::Menu);
+        openMenu();
         break;
     case 10:
         keyboard(mqttSettings_.host, Page::Mqtt);
@@ -746,6 +767,8 @@ void SetupView::build() {
               22, muted);
         button(root_, 40, 300, 450, 62, tr("Добавить устройство", "Add a device"), 2, true);
         button(root_, 510, 300, 250, 62, tr("Настройки", "Settings"), 8);
+        if (!error_.empty())
+            label(root_, 28, 393, 744, errorText(error_, ru_), 18, 0xf3b16a);
         return;
     }
     if (page_ == Page::Menu) {
@@ -755,6 +778,8 @@ void SetupView::build() {
         button(content, 12, 80, 728, 56, tr("Мастер настройки", "Setup wizard"), 1, true);
         button(content, 12, 148, 728, 56, tr("Добавить устройство", "Add a device"), 2);
         footer(4, tr("Основной экран", "Dashboard"), 0, "");
+        if (!error_.empty())
+            label(root_, 28, 393, 744, errorText(error_, ru_), 18, 0xf3b16a);
         return;
     }
     if (page_ == Page::Mqtt) {

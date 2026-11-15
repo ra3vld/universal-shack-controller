@@ -3,6 +3,7 @@
 #include "usc/local.hpp"
 #include "usc/setup_view.hpp"
 #include "usc/screen.hpp"
+#include "usc/wifi_view.hpp"
 #include "usc/inputs.hpp"
 #include "usc/hud_scanner.hpp"
 #include "setup.hpp"
@@ -17,7 +18,7 @@
 using namespace usc;
 struct Store : ConfigStorage {
     std::map<std::string, std::string> values;
-    bool fail = false;
+    bool fail = false, failGood = false;
     bool read(std::string_view k, std::string &v) override {
         auto i = values.find(std::string(k));
         if (i == values.end())
@@ -26,7 +27,7 @@ struct Store : ConfigStorage {
         return true;
     }
     bool write(std::string_view k, std::string_view v) override {
-        if (fail)
+        if (fail || (failGood && k == "good"))
             return false;
         values[std::string(k)] = v;
         return true;
@@ -754,7 +755,99 @@ void moreChecks() {
         assert(mqtt.status().connected == settings.password.empty());
     }
 }
+void emptyWorkspaceNavigation() {
+    Ui ui;
+    auto working = demoConfiguration();
+    working.setup["completed"] = true;
+    std::string error;
+    assert(ui.app.saveSetup(working, ui.app.config().revision, ui.now, error));
+    ui.view().mainScreen(); ui.render();
+    assert(!ui.view().visible());
+    auto next = ui.app.config();
+    next.devices.to<JsonArray>();
+    for (auto &page : next.layout.pages)
+        page.widgets.clear();
+    JsonDocument body;
+    body["expectedRevision"] = ui.app.config().revision;
+    deserializeJson(body["config"], encodeConfig(next));
+    std::string bytes; serializeJson(body, bytes);
+    assert(ui.app.request("POST", "/api/v1/config/stage", bytes, ui.now).status == 200);
+    ui.render();
+    assert(ui.view().currentPage() == SetupView::Page::Dashboard);
+    ui.capture("37-empty-after-web-removal");
+    assert(ui.app.request("POST", "/api/v1/config/rollback", "{}", ui.now).status == 200);
+    ui.render();
+    assert(!ui.view().visible());
+    assert(ui.app.config().devices.size() == working.devices.size());
+}
+void languageSettings() {
+    Ui ui;
+    ui.click("Пропустить"); ui.click("Завершить");
+    ui.click("EN");
+    assert(std::string_view(ui.app.config().setup["language"] | "") == "en");
+    assert(!ui.screen->wifiView()->russian());
+    ui.capture("38-controller-en");
+    ui.click("Settings"); ui.capture("39-settings-en");
+    ui.click("RU");
+    assert(std::string_view(ui.app.config().setup["language"] | "") == "ru");
+    ui.capture("40-settings-ru");
+    ui.click("Добавить устройство");
+    auto revision = ui.app.config().revision;
+    ui.click("EN");
+    assert(ui.app.config().revision == revision);
+    ui.click("Finish");
+    assert(std::string_view(ui.app.config().setup["language"] | "") == "en");
+    ui.click("Settings"); ui.click("Wi-Fi");
+    ui.point(671, 35);
+    assert(ui.screen->wifiView()->russian());
+    assert(std::string_view(ui.app.config().setup["language"] | "") == "ru");
+    ui.screen->wifiView()->hide(); ui.view().openMenu(); ui.render();
+    ui.click("Основной экран");
+    assert(ui.view().currentPage() == SetupView::Page::Dashboard);
+    Application reboot(ui.store, ui.factory, 999);
+    std::string error;
+    assert(reboot.begin(ui.now, error));
+    assert(std::string_view(reboot.config().setup["language"] | "") == "ru");
+}
+void languagePersistence() {
+    Store store;
+    SimulationFactory factory;
+    auto c = demoConfiguration();
+    store.values["good"] = encodeConfig(c);
+    Application app(store, factory, 1000);
+    std::string error;
+    assert(app.begin(0, error));
+    auto before = app.runtime().snapshots(1);
+    auto original = encodeConfig(app.config());
+    assert(!app.saveLanguage("fr", c.revision, error));
+    assert(!app.saveLanguage("en", c.revision + 1, error));
+    assert(encodeConfig(app.config()) == original);
+    store.failGood = true;
+    assert(!app.saveLanguage("en", c.revision, error));
+    assert(error == "storage_verify" && encodeConfig(app.config()) == original);
+    store.failGood = false;
+    assert(app.saveLanguage("en", c.revision, error));
+    assert(!app.restartRequested());
+    assert(app.runtime().snapshots(1)[0].epoch == before[0].epoch);
+    auto saved = app.config();
+    saved.revision = c.revision; saved.layout.revision = c.layout.revision;
+    saved.setup.set(c.setup);
+    assert(encodeConfig(saved) == original);
+    auto revision = app.config().revision;
+    assert(app.saveLanguage("en", revision, error));
+    assert(app.config().revision == revision); // Selected language is an idempotent choice.
+    JsonDocument body;
+    body["expectedRevision"] = revision;
+    deserializeJson(body["config"], encodeConfig(app.config()));
+    std::string bytes; serializeJson(body, bytes);
+    assert(app.request("POST", "/api/v1/config/stage", bytes, 2).status == 200);
+    assert(!app.saveLanguage("ru", app.config().revision, error));
+    assert(error == "config_conflict");
+}
 int main() {
+    languageSettings();
+    languagePersistence();
+    emptyWorkspaceNavigation();
     templates();
     optionalMatrixSafety();
     layoutAndPersistence();

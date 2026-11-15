@@ -2,7 +2,9 @@
 
 [Русская версия](onboarding.ru.md) · [Home](../README.md)
 
-After saving the first Wi-Fi connection, the wizard offers MQTT, devices and physical controls. MQTT and device setup can be skipped. Each added device offers Add another and Continue. Accepted steps are saved when finishing or declining further setup; an unfinished device form is discarded. Changing devices or bindings causes one restart followed by the dashboard. An empty dashboard offers Add device and Settings. Reopen the wizard through Settings.
+After saving the first Wi-Fi connection, the wizard offers MQTT, devices and physical controls. MQTT and device setup can be skipped. Each added device offers Add another and Continue. Accepted steps are saved when finishing or declining further setup; an unfinished device form is discarded. Changing devices or bindings causes one restart followed by the dashboard. After the last widget is removed, My controller opens and offers Add a device and Settings. Reopen the wizard through Settings.
+
+Select RU or EN in the top right corner of My controller, Settings, the setup wizard or Wi-Fi settings. The highlighted button shows the current language. The choice is saved immediately outside the wizard; in the wizard it is saved with Finish. The browser interface has its own language selector in the top bar.
 
 ## Devices and networking
 

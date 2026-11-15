@@ -111,6 +111,32 @@ bool Application::saveSetup(Configuration next, uint32_t expectedRevision, Milli
     restartRequested_ = restartRequired();
     return true;
 }
+bool Application::saveLanguage(std::string_view language, uint32_t expectedRevision,
+                               std::string &error) {
+    error.clear();
+    if (store_.trial() || config().revision != expectedRevision) {
+        error = "config_conflict";
+        return false;
+    }
+    if (language != "ru" && language != "en") {
+        error = "setup_language";
+        return false;
+    }
+    if (language == (config().setup["language"] | "ru"))
+        return true;
+    auto next = config();
+    next.setup["language"] = language;
+    if (store_.stage(std::move(next), expectedRevision, error) != Result::Success)
+        return false;
+    if (store_.confirm(config().revision, error) != Result::Success) {
+        std::string recovery;
+        if (store_.rollback(recovery) != Result::Success)
+            fault_ = recovery;
+        return false;
+    }
+    // Presentation metadata does not reinitialize devices or change their epochs.
+    return true;
+}
 bool Application::saveWifi(const WifiSettings &settings, uint32_t expectedRevision, Millis now,
                            std::string &error) {
     if (store_.trial() || config().revision != expectedRevision) {

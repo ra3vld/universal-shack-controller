@@ -63,6 +63,7 @@ class SetupView {
     };
     std::vector<std::unique_ptr<Action>> actions_;
     std::function<void()> openWifi_;
+    std::function<void(bool)> languageChanged_;
     std::string tr(const char *, const char *) const;
     void page(Page);
     void build();
@@ -112,8 +113,13 @@ class SetupView {
         openWifi_ = std::move(callback);
     }
     void language(bool ru) {
+        if (ru_ == ru)
+            return;
         ru_ = ru;
         dirty_ = true;
+    }
+    void onLanguage(std::function<void(bool)> callback) {
+        languageChanged_ = std::move(callback);
     }
     bool visible() const {
         return page_ != Page::Hidden;

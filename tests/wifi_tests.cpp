@@ -196,6 +196,11 @@ static void flow() {
     for (auto key : {"p", "a", "s", "s", "w", "o", "r", "d"})
         ui.key(key);
     assert(ui.view().draft().password == "password");
+    ui.click("EN");
+    assert(ui.view().draft().password == "password");
+    assert(ui.view().page() == WifiView::Page::Keyboard);
+    ui.capture("04-keyboard-en");
+    ui.click("RU");
     auto *ta =
         find(ui.view().root(), [](auto *o) { return lv_obj_check_type(o, &lv_textarea_class); });
     assert(lv_textarea_get_password_mode(ta));
@@ -216,15 +221,16 @@ static void flow() {
     ui.click("Готово");
     ui.edit("...", "192.168.1.1");
     ui.capture("06-static");
+    const auto beforeConnection = ui.app.config().revision;
     ui.click("Подключиться");
     assert(ui.view().page() == WifiView::Page::Connecting);
     ui.capture("07-connecting");
-    assert(ui.app.config().revision == 0);
+    assert(ui.app.config().revision == beforeConnection);
     ui.advance(1200);
     assert(ui.view().page() == WifiView::Page::Connected);
     ui.capture("08-connected");
     ui.click("Сохранить подключение");
-    assert(ui.app.config().revision == 1);
+    assert(ui.app.config().revision == beforeConnection + 1);
     auto saved = decodeWifi(ui.app.config().network);
     assert(saved.ip == "192.168.1.50" && !saved.dhcp && saved.password == "password");
     assert(std::string_view(ui.app.config().network["mqttPassword"] | "") == "preserve-secret");
@@ -303,6 +309,9 @@ static void workspaceNavigation() {
     std::string bytes;
     serializeJson(body, bytes);
     assert(ui.app.request("POST", "/api/v1/config/stage", bytes, ui.now).status == 200);
+    assert(ui.app.request("POST", "/api/v1/config/confirm",
+                          "{\"revision\":" + std::to_string(ui.app.config().revision) + "}",
+                          ui.now).status == 200);
     ui.advance(1);
     auto *work = ui.text("К работе");
     assert(work);
@@ -344,6 +353,19 @@ static void workspaceNavigation() {
         assert(!setupCompleted(boot.app.config()));
         for (const auto &s : boot.app.runtime().snapshots(boot.now))
             assert(!s.busy);
+        auto empty = boot.app.config();
+        std::string error;
+        empty.devices.to<JsonArray>();
+        for (auto &page : empty.layout.pages)
+            page.widgets.clear();
+        JsonDocument request;
+        request["expectedRevision"] = boot.app.config().revision;
+        deserializeJson(request["config"], encodeConfig(empty));
+        std::string body; serializeJson(request, body);
+        assert(boot.app.request("POST", "/api/v1/config/stage", body, boot.now).status == 200);
+        boot.render();
+        assert(boot.screen->setupView()->currentPage() == SetupView::Page::Dashboard);
+        assert(!boot.app.setupEditing());
     }
 }
 int main() {
