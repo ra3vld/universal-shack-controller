@@ -1,0 +1,11 @@
+# Component Manager 2.4.2 evaluates optional dependencies of newer ESP-Hosted
+# candidates even when 2.12.9 is pinned. They are unavailable in this SDIO build.
+config ESP_HOSTED_HOST_USB_CDC_ACM_MANIFEST
+    int
+    default 0
+config ESP_HOSTED_HOST_USB_CHERRYUSB_MANIFEST
+    int
+    default 0
+config ESP_HOSTED_HOST_USB_RNDIS_MANIFEST
+    int
+    default 0

@@ -1,0 +1,35 @@
+Universal Shack Controller
+Copyright (c) 2026 Dmitry E (RA3VLD) and contributors.
+GPL-3.0-or-later.
+
+Rotator control, motion, protocol, HUD, calibration and panel sources derive
+from G5500 Fork, originally by UA1CFM, with changes by RA3VLD and contributors.
+Imported baseline: 77a99487a1897f78a6ebe3900144db282365da0b.
+https://github.com/ra3vld/G5500-ESP32S3-Controller
+The portable adaptation replaces pin configuration with drive capabilities;
+the original copyright notices are retained.
+Ruckig retains its MIT license in docs/licenses/ruckig-MIT.txt.
+
+LDG protocol, control, automation, TCI and tests derive from LDGControl-IDF,
+baseline 6ff540f5c846ee5c9a22fb6239fd5e1f32c06a58, by Dmitry E and contributors.
+Remote-LDGControl compatibility baseline:
+7823a24a8c2f50dc978e5ca7a2b615a95aa73eb0.
+Original project by Ben Kuhn: https://github.com/ben-kuhn/Remote-LDGControl
+Protocol reverse engineering: Efpophis and contributors
+https://github.com/Efpophis/LDGControl ; band thresholds: Ardugnome.
+Display glyph subsets are DejaVu Sans; see docs/licenses/DejaVu.txt.
+The setup font generator is adapted from G5500 Fork's font tooling.
+
+Guition board support by ultramcu, MIT:
+https://github.com/ultramcu/guition-jc4880p4-bsp
+Baseline 324970bade0d1f4e52880fe8016580368bc1e06e.
+See components/jc4880p4/LICENSE and UPSTREAM.
+
+ArduinoJson 7.4.3 by Benoit Blanchon and Unity by ThrowTheSwitch retain
+components/arduinojson/LICENSE.txt and tests/unity/LICENSE.txt.
+Inherited ArduinoJson patch initializes CollectionIterator::nextId_ to NULL_SLOT.
+
+esp_websocket_client 1.6.1 by Espressif, esp-protocols baseline
+b7f3de500a4fd4b58e4248093067058959833260, retains its license.
+Inherited local change pins its worker task to core 0.
+ESP-IDF, LVGL and managed dependencies retain their respective licenses.

@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "usc/setup.hpp"
+#include "lvgl.h"
+namespace usc {
+class SetupView {
+  public:
+    enum class Page {
+        Hidden,
+        Dashboard,
+        Menu,
+        Mqtt,
+        MqttWait,
+        Devices,
+        Backend,
+        Pwm,
+        Expander,
+        Parameters,
+        Search,
+        Remote,
+        Pinout,
+        PinPicker,
+        ChannelPicker,
+        Added,
+        Controls,
+        InputOptions,
+        ButtonActions,
+        Placeholder,
+        Keyboard,
+        Restart,
+        Conflict
+    };
+
+  private:
+    Application &app_;
+    SetupCoordinator coordinator_;
+    MqttService &mqtt_;
+    DiscoveryService &discovery_;
+    const BoardProfile &board_;
+    Page page_ = Page::Hidden, keyboardBack_ = Page::Menu, pinBack_ = Page::Parameters;
+    bool dirty_ = true, ru_ = true, down_ = false, pendingRelease_ = false, showSecret_ = false;
+    bool buttons_ = true, joystick_ = false, joystickButton_ = false, testingMqtt_ = false;
+    Point point_;
+    Millis now_ = 0, lastInput_ = 0, mqttAt_ = 0;
+    MqttSettings mqttSettings_;
+    DiscoveryStatus search_;
+    SetupProposal proposal_;
+    DeviceOptions options_;
+    DiscoveredDevice remote_;
+    SearchTransport transport_ = SearchTransport::Udp;
+    unsigned selectedWire_ = 0;
+    std::string error_, port_ = "1883", address_ = "32", remotePort_ = "4534", key_, user_,
+                        password_, inputTarget_, buttonIo_;
+    std::string *editing_ = nullptr;
+    bool numeric_ = false, secret_ = false;
+    lv_display_t *display_ = nullptr;
+    lv_indev_t *pointer_ = nullptr;
+    lv_obj_t *root_ = nullptr, *textarea_ = nullptr;
+    std::vector<uint16_t> pixels_;
+    struct Action {
+        SetupView *self;
+        int id;
+    };
+    std::vector<std::unique_ptr<Action>> actions_;
+    std::function<void()> openWifi_;
+    std::string tr(const char *, const char *) const;
+    void page(Page);
+    void build();
+    void buildMqttPage();
+    void buildMqttWaitPage();
+    void buildDevicesPage();
+    void buildBackendPage();
+    void buildPwmPage();
+    void buildParametersPage();
+    void buildSearchPage();
+    void buildRemotePage();
+    void buildPinoutPage();
+    void buildPinPickerPage();
+    void buildChannelPickerPage();
+    void buildAddedPage();
+    void buildControlsPage();
+    void buildInputOptionsPage();
+    void buildButtonActionsPage();
+    void buildPlaceholderPage();
+    void buildRestartPage();
+    void buildKeyboardPage();
+
+    void action(int);
+    void keyboard(std::string &, Page, bool numeric = false, bool secret = false);
+    void prepareProposal();
+    void finish();
+    void begin(bool mqtt);
+    void scan();
+    lv_obj_t *label(lv_obj_t *, int, int, int, const std::string &, unsigned = 22,
+                    uint32_t = 0xe7eef5);
+    lv_obj_t *box(lv_obj_t *, int, int, int, int, uint32_t = 0x101f2d);
+    lv_obj_t *button(lv_obj_t *, int, int, int, int, const std::string &, int, bool = false);
+    lv_obj_t *list();
+    void title(const std::string &);
+    void footer(int, const std::string &, int, const std::string &);
+    void connector();
+    JsonVariant channelBinding();
+
+  public:
+    SetupView(Application &, MqttService &, DiscoveryService &, const BoardProfile &);
+    ~SetupView();
+    void openMenu();
+    void start();
+    void addDevice();
+    void mainScreen();
+    void onWifi(std::function<void()> callback) {
+        openWifi_ = std::move(callback);
+    }
+    void language(bool ru) {
+        ru_ = ru;
+        dirty_ = true;
+    }
+    bool visible() const {
+        return page_ != Page::Hidden;
+    }
+    bool inputDown() const {
+        return down_;
+    }
+    Page currentPage() const {
+        return page_;
+    }
+    void cancelInput();
+    void touch(const Touch &);
+    void render(Millis);
+    const auto &pixels() const {
+        return pixels_;
+    }
+    lv_obj_t *root() const {
+        return root_;
+    }
+};
+} // namespace usc

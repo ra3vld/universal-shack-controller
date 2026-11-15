@@ -1,0 +1,11 @@
+set(core_sources upstream/control.cpp upstream/motion.cpp upstream/protocol.cpp
+    upstream/input.cpp upstream/api.cpp upstream/live.cpp upstream/calibration.cpp upstream/hud.cpp)
+file(GLOB planner_sources upstream/src/ruckig/*.cpp)
+if(USC_HOST)
+  add_library(rotator_core STATIC ${core_sources} ${planner_sources})
+  target_include_directories(rotator_core PUBLIC upstream)
+  target_compile_features(rotator_core PUBLIC cxx_std_20)
+else()
+  idf_component_register(SRCS ${core_sources} ${planner_sources} INCLUDE_DIRS upstream)
+  target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_20)
+endif()

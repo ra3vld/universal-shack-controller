@@ -1,0 +1,227 @@
+{
+  "version": 1,
+  "revision": 0,
+  "layout": {
+    "version": 1,
+    "revision": 0,
+    "pages": [
+      {
+        "id": "main",
+        "name": "Main",
+        "viewportCols": 5,
+        "viewportRows": 3,
+        "cols": 10,
+        "rows": 3,
+        "widgets": [
+          {
+            "id": "matrix",
+            "type": "matrix.full",
+            "device": "switch",
+            "col": 0,
+            "row": 0,
+            "cols": 3,
+            "rows": 2,
+            "scale": "fit"
+          },
+          {
+            "id": "ldg",
+            "type": "tuner.compact",
+            "device": "ldg",
+            "col": 3,
+            "row": 0,
+            "cols": 2,
+            "rows": 1,
+            "scale": "fit"
+          }
+        ]
+      }
+    ]
+  },
+  "hardware": {
+    "buses": [
+      {
+        "id": "touch",
+        "port": 0,
+        "sda": 7,
+        "scl": 8
+      }
+    ],
+    "io": [
+      {
+        "id": "guard",
+        "driver": "gpio",
+        "pins": [
+          20,
+          21
+        ],
+        "outputs": [
+          true,
+          false
+        ],
+        "safe": [
+          true,
+          false
+        ]
+      },
+      {
+        "id": "relays",
+        "driver": "pcf8575",
+        "bus": "touch",
+        "address": 32,
+        "channels": 16,
+        "outputs": [
+          true,
+          true,
+          true,
+          true,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "safe": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ]
+      }
+    ]
+  },
+  "devices": [
+    {
+      "id": "switch",
+      "label": "ANT 1–4",
+      "kind": "matrix",
+      "driver": "local",
+      "matrix": {
+        "inputs": 1,
+        "antennas": 4,
+        "outputs": 4,
+        "safe": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "connections": [
+          {
+            "input": 0,
+            "antenna": 0,
+            "bits": [
+              true,
+              false,
+              false,
+              false
+            ]
+          },
+          {
+            "input": 0,
+            "antenna": 1,
+            "bits": [
+              false,
+              true,
+              false,
+              false
+            ]
+          },
+          {
+            "input": 0,
+            "antenna": 2,
+            "bits": [
+              false,
+              false,
+              true,
+              false
+            ]
+          },
+          {
+            "input": 0,
+            "antenna": 3,
+            "bits": [
+              false,
+              false,
+              false,
+              true
+            ]
+          }
+        ]
+      },
+      "outputs": [
+        {
+          "device": "relays",
+          "channel": 0
+        },
+        {
+          "device": "relays",
+          "channel": 1
+        },
+        {
+          "device": "relays",
+          "channel": 2
+        },
+        {
+          "device": "relays",
+          "channel": 3
+        }
+      ],
+      "inhibit": [
+        {
+          "device": "guard",
+          "channel": 0
+        }
+      ],
+      "ptt": [
+        {
+          "device": "guard",
+          "channel": 1
+        }
+      ],
+      "rfDevice": "ldg"
+    },
+    {
+      "id": "ldg",
+      "label": "LDG UART",
+      "kind": "tuner",
+      "driver": "local",
+      "uart": 2,
+      "tx": 22,
+      "rx": 6,
+      "baud": 38400
+    }
+  ],
+  "network": {
+    "nodeId": "shack",
+    "tciUri": "ws://192.0.2.20:50001",
+    "tciReceiver": 0
+  },
+  "automation": [
+    {
+      "device": "switch",
+      "input": 0,
+      "fromHz": 14000000,
+      "toHz": 14350000,
+      "antenna": 1
+    }
+  ]
+}

@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "revision": 0,
+  "layout": {
+    "version": 1,
+    "revision": 0,
+    "pages": [
+      {
+        "id": "main",
+        "name": "Main",
+        "viewportCols": 5,
+        "viewportRows": 3,
+        "cols": 10,
+        "rows": 6,
+        "widgets": [
+          {
+            "id": "rotor-main",
+            "type": "rotator.full",
+            "device": "rotor",
+            "col": 0,
+            "row": 0,
+            "cols": 3,
+            "rows": 3,
+            "scale": "fit",
+            "parameter": "",
+            "action": "stop",
+            "index": 0
+          },
+          {
+            "id": "tuner-small",
+            "type": "tuner.compact",
+            "device": "tuner",
+            "col": 3,
+            "row": 0,
+            "cols": 2,
+            "rows": 1,
+            "scale": "fit",
+            "parameter": "",
+            "action": "stop",
+            "index": 0
+          },
+          {
+            "id": "power",
+            "type": "value",
+            "device": "tuner",
+            "col": 3,
+            "row": 1,
+            "cols": 1,
+            "rows": 1,
+            "scale": "fit",
+            "parameter": "forward",
+            "action": "stop",
+            "index": 0
+          },
+          {
+            "id": "swr",
+            "type": "value",
+            "device": "tuner",
+            "col": 4,
+            "row": 1,
+            "cols": 1,
+            "rows": 1,
+            "scale": "fit",
+            "parameter": "swr",
+            "action": "stop",
+            "index": 0
+          },
+          {
+            "id": "tune",
+            "type": "button",
+            "device": "tuner",
+            "col": 3,
+            "row": 2,
+            "cols": 1,
+            "rows": 1,
+            "scale": "fit",
+            "parameter": "Memory tune",
+            "action": "memory_tune",
+            "index": 0
+          },
+          {
+            "id": "stop",
+            "type": "button",
+            "device": "rotor",
+            "col": 4,
+            "row": 2,
+            "cols": 1,
+            "rows": 1,
+            "scale": "fit",
+            "parameter": "STOP",
+            "action": "stop",
+            "index": 0
+          },
+          {
+            "id": "tuner-full",
+            "type": "tuner.full",
+            "device": "tuner",
+            "col": 5,
+            "row": 0,
+            "cols": 3,
+            "rows": 2,
+            "scale": "stretch",
+            "parameter": "",
+            "action": "stop",
+            "index": 0
+          }
+        ]
+      }
+    ]
+  },
+  "hardware": {},
+  "devices": [
+    {
+      "id": "rotor",
+      "kind": "rotator",
+      "label": "G5500",
+      "driver": "simulation"
+    },
+    {
+      "id": "tuner",
+      "kind": "tuner",
+      "label": "LDG",
+      "driver": "simulation"
+    }
+  ],
+  "network": {},
+  "automation": null
+}

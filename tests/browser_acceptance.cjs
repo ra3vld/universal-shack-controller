@@ -1,0 +1,32 @@
+// Run against a fresh desktop simulator only. This test changes its saved layout.
+const assert=require('node:assert/strict');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+(async()=>{
+ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE || '/usr/bin/chromium',headless:true,args:['--no-sandbox']});
+ const page=await browser.newPage({viewport:{width:1440,height:1080}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto(process.env.USC_PREVIEW_URL || 'http://127.0.0.1:8080');await page.waitForFunction(()=>document.querySelectorAll('.card').length===2);
+ const api=async(path,body)=>page.evaluate(async({path,body})=>{let r=await fetch('/api/v1/'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json','X-USC-Request':'1'},body:body===undefined?undefined:JSON.stringify(body)});if(!r.ok)throw Error(await r.text());return r.json();},{path,body});
+ await page.waitForFunction(()=>{let c=document.querySelector('#screen');return new Set(c.getContext('2d').getImageData(0,0,800,480).data).size>50;});
+ await page.screenshot({path:'/tmp/usc-operate-final.png',fullPage:true});
+ let state=await api('state'),rotor=state.devices.find(d=>d.id==='rotor');assert(state.devices.every(d=>d.simulated),'Browser acceptance requires an isolated simulation-only instance');assert.equal(typeof rotor.epoch,'string');
+ await api('command',{device:'rotor',request:'qa-target',owner:'qa',epoch:rotor.epoch,expires:state.now+1500,op:'target',a:300,b:90});
+ await page.getByRole('button',{name:'Layout',exact:true}).click();await page.locator('#cols').fill('12');await page.locator('#cols').dispatchEvent('change');
+ await page.locator('[data-id="rotor-main"]').click({position:{x:50,y:70}});await page.locator('#scale').selectOption('stretch');
+ await page.locator('#stage').click();await page.waitForFunction(()=>document.querySelector('#notice').textContent.includes('Trial applied'));
+ state=await api('state');assert.equal(state.trial,true);assert.equal(state.devices.find(d=>d.id==='rotor').busy,true);
+ await page.locator('#confirm').click();await page.waitForFunction(()=>document.querySelector('#notice').textContent==='Configuration saved');
+ let config=await api('config');assert.equal(config.layout.pages[0].cols,12);assert.equal(config.layout.pages[0].widgets[0].scale,'stretch');
+ state=await api('state');rotor=state.devices.find(d=>d.id==='rotor');await api('command',{device:'rotor',request:'qa-stop',owner:'qa',epoch:rotor.epoch,expires:state.now+1500,op:'stop'});
+ await page.screenshot({path:'/tmp/usc-editor-final.png',fullPage:true});
+ await page.reload();await page.waitForFunction(()=>document.querySelectorAll('.card').length===2);assert.equal((await api('config')).layout.pages[0].cols,12);
+ await page.getByRole('button',{name:'Layout',exact:true}).click();await page.locator('#cols').fill('13');await page.locator('#cols').dispatchEvent('change');await page.locator('#stage').click();await page.waitForFunction(()=>document.querySelector('#notice').textContent.includes('Trial applied'));
+ await page.locator('#rollback').click();await page.waitForFunction(()=>document.querySelector('#notice').textContent==='Saved configuration restored');assert.equal((await api('config')).layout.pages[0].cols,12);
+ await page.getByRole('button',{name:'Operate',exact:true}).click();await page.waitForTimeout(300);const beforePan=await page.evaluate(async()=>Array.from(new Uint8Array(await(await fetch('/api/v1/screen')).arrayBuffer())));let box=await page.locator('#screen').boundingBox();
+ await page.mouse.move(box.x+700/800*box.width,box.y+478/480*box.height);await page.mouse.down();
+ for(let x=650;x>=150;x-=50){await page.mouse.move(box.x+x/800*box.width,box.y+478/480*box.height);await page.waitForTimeout(65);}await page.mouse.up();await page.waitForTimeout(700);
+ assert.equal((await api('state')).devices.find(d=>d.id==='rotor').busy,false);const afterPan=await page.evaluate(async()=>Array.from(new Uint8Array(await(await fetch('/api/v1/screen')).arrayBuffer())));assert(beforePan.filter((b,i)=>b!==afterPan[i]).length>60000,'navigation must actually pan the field on its first gesture');
+ await page.screenshot({path:'/tmp/usc-tuner-final.png',fullPage:true});
+ await page.locator('#language').selectOption('ru');await page.setViewportSize({width:390,height:844});await page.screenshot({path:'/tmp/usc-mobile-final.png',fullPage:true});
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);assert.deepEqual(errors,[]);
+ console.log(JSON.stringify({passed:true,checks:['LVGL pixels','64-bit epoch','numeric motion survives layout change','trial','confirm','refresh persistence','rollback','navigation no movement','Russian mobile no overflow'],errors}));await browser.close();
+})().catch(e=>{console.error(e);process.exit(1);});

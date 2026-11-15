@@ -1,0 +1,6 @@
+if(USC_HOST)
+  add_library(arduinojson INTERFACE)
+  target_include_directories(arduinojson SYSTEM INTERFACE include)
+else()
+  idf_component_register(INCLUDE_DIRS "include")
+endif()

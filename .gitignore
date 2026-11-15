@@ -1,0 +1,11 @@
+build*/
+.tools/
+.cache/
+managed_components/
+sdkconfig
+sdkconfig.old
+local-notes/
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store
