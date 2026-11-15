@@ -546,6 +546,39 @@ static lv_obj_t *caption(Ui &ui, std::string_view text) {
 static bool selected(Ui &ui, std::string_view text) {
     return lv_color_to_u32(lv_obj_get_style_bg_color(lv_obj_get_parent(caption(ui, text)), LV_PART_MAIN)) == lv_color_to_u32(lv_color_hex(0x60debd));
 }
+static lv_obj_t *binary(Ui &ui, std::string_view name) {
+    auto *text = find(ui.view().root(), [&](auto *o) {
+        return lv_obj_check_type(o, &lv_label_class) &&
+               std::string_view(lv_label_get_text(o)).starts_with(std::string(name) + ": ");
+    });
+    assert(text);
+    auto *row = lv_obj_get_parent(text);
+    auto *toggle = find(row, [](auto *o) { return lv_obj_check_type(o, &lv_switch_class); });
+    assert(toggle && lv_obj_get_height(row) == 48 && lv_obj_is_clickable(row));
+    lv_area_t labelArea, switchArea;
+    lv_obj_get_coords(text, &labelArea); lv_obj_get_coords(toggle, &switchArea);
+    assert(labelArea.y1 >= switchArea.y1 && labelArea.y2 <= switchArea.y2);
+    assert(labelArea.x2 < switchArea.x1); // One row, no text beneath the knob.
+    return toggle;
+}
+static void checkBinary(Ui &ui, std::string_view name, bool value, std::string_view text) {
+    assert(lv_obj_is_checked(binary(ui, name)) == value);
+    caption(ui, std::string(name) + ": " + std::string(text));
+}
+static void flipBinary(Ui &ui, std::string_view name, bool knob = true) {
+    auto *toggle = binary(ui, name); auto *row = lv_obj_get_parent(toggle);
+    const bool before = lv_obj_is_checked(toggle), enabled = !lv_obj_is_disabled(row);
+    lv_obj_scroll_to_view_recursive(row, LV_ANIM_OFF); ui.render();
+    toggle = binary(ui, name); row = lv_obj_get_parent(toggle);
+    lv_area_t area; lv_obj_get_coords(knob ? toggle : row, &area);
+    // Use the left caption area for row presses, then test the knob independently.
+    ui.point(knob ? (area.x1+area.x2)/2. : area.x1+40, (area.y1+area.y2)/2.);
+    assert(lv_obj_is_checked(binary(ui, name)) == (enabled ? !before : before));
+}
+static void setBinary(Ui &ui, std::string_view name, bool value) {
+    if (lv_obj_is_checked(binary(ui, name)) != value) flipBinary(ui, name);
+    assert(lv_obj_is_checked(binary(ui, name)) == value);
+}
 static void setAntennas(Ui &ui, unsigned count) {
     auto *slider = find(ui.view().root(), [](auto *o) {
         return lv_obj_check_type(o, &lv_slider_class);
@@ -589,10 +622,10 @@ void secondSwitchUi() {
         assert(ui.view().currentPage() == SetupView::Page::Parameters);
         for (unsigned count : {1u, 32u, 4u, 2u})
             setAntennas(ui, count);
-        ui.click("Активный уровень реле: LOW");
-        ui.click("Активный уровень реле: HIGH");
-        ui.click("TCI: Подключить");
-        ui.click("TCI: Нет");
+        setBinary(ui,"Активный уровень реле",true);
+        setBinary(ui,"Активный уровень реле",false);
+        setBinary(ui,"TCI",true);
+        setBinary(ui,"TCI",false);
         ui.click("Подключение");
         assert(ui.view().currentPage() == SetupView::Page::Pinout);
         ui.click("Добавить");
@@ -627,13 +660,13 @@ void choiceLists() {
 
     Ui pwmUi;
     pwmUi.click("Пропустить");pwmUi.click("Поворотка");pwmUi.click("PWM");pwmUi.click("DIR + PWM");
-    assert(selected(pwmUi, "PWM: GPIO / LEDC") && !selected(pwmUi, "PWM: PCA9685"));
-    pwmUi.click("PWM: PCA9685");
-    assert(selected(pwmUi, "PWM: PCA9685") && !selected(pwmUi, "PWM: GPIO / LEDC"));
+    checkBinary(pwmUi,"PWM",false,"GPIO / LEDC");
+    setBinary(pwmUi,"PWM",true);
+    checkBinary(pwmUi,"PWM",true,"PCA9685");
     pwmUi.click("Адрес I2C (dec): 64");
     auto *area = find(pwmUi.view().root(), [](auto *o) { return lv_obj_check_type(o, &lv_textarea_class); });
     assert(area);lv_textarea_set_text(area,"65");pwmUi.click("Готово");
-    pwmUi.click("PWM: PCA9685");caption(pwmUi, "Адрес I2C (dec): 65");
+    setBinary(pwmUi,"PWM",true);caption(pwmUi, "Адрес I2C (dec): 65");
     pwmUi.capture("27-pwm-choices");
 
     Ui matrix;
@@ -648,17 +681,17 @@ void choiceLists() {
         assert(lv_slider_get_value(slider) == int(count));
         caption(matrix, "Антенн: " + std::to_string(count));
     }
-    assert(selected(matrix,"Активный уровень реле: HIGH"));
-    matrix.click("Активный уровень реле: LOW");matrix.click("Активный уровень реле: LOW");
-    assert(selected(matrix,"Активный уровень реле: LOW"));
-    matrix.click("PTT: Подключить");
-    assert(selected(matrix,"PTT: Подключить") && !selected(matrix,"PTT: Нет"));
+    checkBinary(matrix,"Активный уровень реле",false,"HIGH");
+    flipBinary(matrix,"Активный уровень реле",false);flipBinary(matrix,"Активный уровень реле");flipBinary(matrix,"Активный уровень реле");
+    checkBinary(matrix,"Активный уровень реле",true,"LOW");
+    setBinary(matrix,"PTT",true);
+    checkBinary(matrix,"PTT",true,"Подключить");
     lv_area_t position;lv_obj_get_coords(caption(matrix,"PTT: Подключить"),&position);
     assert(position.y1>=80 && position.y2<390); // Selection retains the scrolled position.
     matrix.capture("28-matrix-interlocks");
-    matrix.click("TX inhibit: Подключить");assert(selected(matrix,"TX inhibit: Подключить"));
-    matrix.click("TCI: Подключить");caption(matrix,"Адрес TCI: ws://...");
-    matrix.click("TCI: Нет");assert(selected(matrix,"TCI: Нет"));
+    setBinary(matrix,"TX inhibit",true);checkBinary(matrix,"TX inhibit",true,"Подключить");
+    setBinary(matrix,"TCI",true);caption(matrix,"Адрес TCI: ws://...");
+    setBinary(matrix,"TCI",false);checkBinary(matrix,"TCI",false,"Нет");
     matrix.click("Подключение");matrix.click("Добавить");matrix.click("Продолжить");matrix.click("Завершить");
     auto cfg=matrix.app.config().devices[0]["matrix"];
     assert((cfg["antennas"]|0)==2 && (cfg["requirePtt"]|false) && (cfg["useInhibit"]|false));
@@ -677,42 +710,54 @@ void choiceLists() {
     Ui tuner;
     tuner.click("Пропустить");tuner.click("Тюнер");tuner.click("Поиск в сети");tuner.click("Ввести вручную");
     caption(tuner,"Протокол: ldg");caption(tuner,"Протокол: usc");
-    assert(selected(tuner,"HTTPS: Нет"));tuner.click("HTTPS: Да");tuner.click("HTTPS: Да");
-    assert(selected(tuner,"HTTPS: Да") && !selected(tuner,"HTTPS: Нет"));
+    checkBinary(tuner,"HTTPS",false,"Нет");flipBinary(tuner,"HTTPS");
+    flipBinary(tuner,"HTTPS",false);flipBinary(tuner,"HTTPS");
+    checkBinary(tuner,"HTTPS",true,"Да");
     tuner.capture("30-tuner-https");
 
     Ui tls;
-    assert(selected(tls,"TLS: Нет") && !selected(tls,"TLS: Да"));
-    tls.click("TLS: Да");caption(tls,"Порт: 8883");
-    tls.click("TLS: Нет");tls.click("TLS: Нет");
-    assert(selected(tls,"TLS: Нет") && !selected(tls,"TLS: Да"));caption(tls,"Порт: 1883");
-    tls.click("Пароль: ...");caption(tls,"Показать");caption(tls,"Скрыть");
-    tls.click("Показать");tls.click("Показать");
+    checkBinary(tls,"TLS",false,"Нет");
+    setBinary(tls,"TLS",true);caption(tls,"Порт: 8883");
+    flipBinary(tls,"TLS",false);flipBinary(tls,"TLS");flipBinary(tls,"TLS");
+    checkBinary(tls,"TLS",false,"Нет");caption(tls,"Порт: 1883");
+    tls.capture("30b-tls-switch");
+    tls.click("Пароль: ...");checkBinary(tls,"Показать пароль",false,"Нет");
     area=find(tls.view().root(),[](auto *o){return lv_obj_check_type(o,&lv_textarea_class);});
-    assert(area && !lv_textarea_get_password_mode(area));
-    tls.click("Скрыть");area=find(tls.view().root(),[](auto *o){return lv_obj_check_type(o,&lv_textarea_class);});
-    assert(area && lv_textarea_get_password_mode(area));
+    assert(area);lv_textarea_set_text(area,"simulated-key");lv_textarea_set_cursor_pos(area,3);
+    flipBinary(tls,"Показать пароль");
+    assert(area==find(tls.view().root(),[](auto *o){return lv_obj_check_type(o,&lv_textarea_class);}));
+    assert(!lv_textarea_get_password_mode(area) && lv_textarea_get_cursor_pos(area)==3);
+    assert(std::string_view(lv_textarea_get_text(area))=="simulated-key");
+    tls.capture("30c-password-switch");
+    flipBinary(tls,"Показать пароль",false);assert(lv_textarea_get_password_mode(area));
 
     Ui input;
     input.click("Пропустить");input.click("Поворотка");input.click("Имитация");
     input.click("Подключение");input.click("Добавить");input.click("Продолжить");input.click("SIM [rotor1]");
-    for(auto text:{"Кнопки: Нет","Кнопки: Да","Джойстик: Нет","Джойстик: Да",
-                   "Кнопка джойстика STOP: Нет","Кнопка джойстика STOP: Да",
-                   "Входы кнопок: GPIO","Входы кнопок: PCF8575 (новый)"})caption(input,text);
-    input.click("Джойстик: Да");input.click("Кнопка джойстика STOP: Да");input.click("Входы кнопок: PCF8575 (новый)");
+    for(auto name:{"Кнопки","Джойстик","Кнопка джойстика STOP"})binary(input,name);
+    caption(input,"Входы кнопок: GPIO");caption(input,"Входы кнопок: PCF8575 (новый)");
+    setBinary(input,"Джойстик",true);setBinary(input,"Кнопка джойстика STOP",true);
+    input.click("Входы кнопок: PCF8575 (новый)");
     input.capture("31-input-choices");input.click("Подключение");input.click("Действия / оси");
     for(auto action:{"stop","az-","az+","preset","mode","el-","el+"})caption(input,std::string("Кнопка 1: ")+action);
     input.click("Кнопка 1: preset");input.click("4");input.click("Кнопка 1: preset");
     assert(selected(input,"Кнопка 1: preset") && selected(input,"4"));
     input.capture("32-button-action-choices");
-    input.click("Инверсия X: ON");input.click("Инверсия X: ON");input.click("Оси: X -> EL / Y -> AZ");
-    assert(selected(input,"Инверсия X: ON") && selected(input,"Оси: X -> EL / Y -> AZ"));
+    flipBinary(input,"Инверсия X");flipBinary(input,"Инверсия X",false);flipBinary(input,"Инверсия X");
+    setBinary(input,"Оси",true);
+    checkBinary(input,"Инверсия X",true,"ON");checkBinary(input,"Оси",true,"X -> EL / Y -> AZ");
     input.capture("33-joystick-choices");
     input.click("Назад");input.click("Добавить");input.click("Завершить");
     auto profile=input.app.config().controls[0];
     assert(std::string_view(profile["buttons"][0]["action"]|"")=="preset" && (profile["buttons"][0]["index"]|0)==3);
     assert((profile["joystick"]["invertX"]|false) && (profile["joystick"]["swap"]|false));
     valid(input.app.config());
+    Ui disabled;
+    disabled.click("Пропустить");disabled.click("Тюнер");disabled.click("Имитация");
+    disabled.click("Подключение");disabled.click("Добавить");disabled.click("Продолжить");disabled.click("SIM [tuner1]");
+    assert(lv_obj_is_disabled(binary(disabled,"Джойстик")));
+    flipBinary(disabled,"Джойстик");flipBinary(disabled,"Джойстик",false);
+    disabled.capture("33b-disabled-joystick");
 }
 
 void optionalMatrixSafety() {
@@ -915,7 +960,7 @@ void moreChecks() {
     pwmView.click("Подключение");
     pwmView.capture("22-pwm-wiring");
     pwmView.click("Назад");
-    pwmView.click("PWM: PCA9685");
+    setBinary(pwmView,"PWM",true);
     pwmView.click("Подключение");
     pwmView.capture("24-pwm-pca9685");
     pwmView.click("AZ RPWM / rotor1_pwm / 0");

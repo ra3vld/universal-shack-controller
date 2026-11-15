@@ -38,3 +38,7 @@ add_test(NAME setup COMMAND setup_tests)
 add_executable(frame_tests frame_tests.cpp)
 target_link_libraries(frame_tests PRIVATE usc_ui)
 add_test(NAME frame COMMAND frame_tests)
+
+add_executable(usb_tests usb_tests.cpp)
+target_link_libraries(usb_tests PRIVATE usc_core)
+add_test(NAME usb COMMAND usb_tests)

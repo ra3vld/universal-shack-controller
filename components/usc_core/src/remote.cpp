@@ -33,6 +33,8 @@ bool RemoteDevice::ingest(JsonVariantConst d, Millis remoteTime, Millis received
     state_.speedEl = value("speedEl");
     state_.az = value("az");
     state_.el = value("el");
+    state_.pendingAz = d["pendingAz"] | false;
+    state_.pendingEl = d["pendingEl"] | false;
     state_.targetAz = value("targetAz");
     state_.targetEl = value("targetEl");
     state_.forward = value("forward");

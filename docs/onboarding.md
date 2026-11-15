@@ -4,7 +4,7 @@
 
 After saving the first Wi-Fi connection, the wizard offers MQTT, devices and physical controls. MQTT and device setup can be skipped. Each added device offers Add another and Continue. Accepted steps are saved when finishing or declining further setup; an unfinished device form is discarded. Local device changes apply immediately; changes to remote devices or network bindings require a restart. After the last widget is removed, My controller opens and offers Add a device and Settings. Reopen the wizard through Settings.
 
-Available choices are shown as separate rows, with the selected option highlighted. Tap the desired row directly; tapping the selected row keeps that value. Scroll longer lists to see the remaining choices. Use the 1–32 slider to set the number of antennas; the current value appears above it. Button values are shown as numbered choices.
+Binary settings use one clickable row with a label, current value and a switch. Tap the row or the switch to toggle the value. Other choices are shown as separate rows, with the selected option highlighted. Tap the desired row directly; tapping the selected row keeps that value. Scroll longer lists to see the remaining choices. Use the 1–32 slider to set the number of antennas; the current value appears above it. Button values are shown as numbered choices.
 
 Select RU or EN in the top right corner of My controller, Settings, the setup wizard or Wi-Fi settings. The highlighted button shows the current language. The choice is saved immediately outside the wizard; in the wizard it is saved with Finish. The browser interface has its own language selector in the top bar.
 

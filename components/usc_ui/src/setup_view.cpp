@@ -224,14 +224,43 @@ lv_obj_t *SetupView::choice(lv_obj_t *parent, int &y, const std::string &text, b
     y += 58;
     return o;
 }
-void SetupView::binaryChoices(lv_obj_t *parent, int &y, const std::string &name, bool selected,
-                              const std::string &no, const std::string &yes,
-                              std::function<void(bool)> select, bool enabled) {
-    for (bool value : {false, true}) {
-        auto *o = choice(parent, y, name + ": " + (value ? yes : no), value == selected,
-                         [select, value] { select(value); });
-        if (!enabled) lv_obj_add_state(o, LV_STATE_DISABLED);
+void SetupView::binarySwitch(lv_obj_t *parent, int &y, const std::string &name, bool selected,
+                             const std::string &no, const std::string &yes,
+                             std::function<void(bool)> select, bool enabled, bool rebuild) {
+    auto *row = button(parent, 12, y, 728, 48, name + ": " + (selected ? yes : no), 0);
+    auto *text = lv_obj_get_child(row, 0);
+    lv_obj_set_width(text, 600);
+    lv_obj_set_style_text_align(text, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_align(text, LV_ALIGN_LEFT_MID, 16, 0);
+    auto *toggle = lv_switch_create(row);
+    lv_obj_set_pos(toggle, 640, 6);
+    lv_obj_set_size(toggle, 72, 36);
+    // The whole row, including the knob, is one click target; avoid double toggles.
+    // Вся строка вместе с ползунком — одна область нажатия без двойного переключения.
+    lv_obj_set_clickable(toggle, false);
+    lv_obj_set_scrollable(toggle, false);
+    lv_obj_set_style_anim_duration(toggle, 0, 0);
+    lv_obj_set_style_bg_color(toggle, lv_color_hex(0x516b7f), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(toggle, lv_color_hex(accent),
+                              uint32_t(LV_PART_INDICATOR) | uint32_t(LV_STATE_CHECKED));
+    lv_obj_set_style_bg_color(toggle, lv_color_hex(0xe7eef5), LV_PART_KNOB);
+    lv_obj_set_checked(toggle, selected);
+    actions_.back()->choose = [this, parent, text, toggle, name, no, yes, selected,
+                               select = std::move(select), rebuild]() mutable {
+        selected = !selected;
+        lv_obj_set_checked(toggle, selected);
+        lv_label_set_text(text, (name + ": " + (selected ? yes : no)).c_str());
+        error_.clear();
+        if (parent == list_) restoreScroll_ = lv_obj_get_scroll_y(parent);
+        select(selected);
+        if (rebuild) dirty_ = true;
+    };
+    if (!enabled) {
+        lv_obj_set_style_opa(row, LV_OPA_50, LV_STATE_DISABLED);
+        lv_obj_set_disabled(row, true);
+        lv_obj_set_disabled(toggle, true);
     }
+    y += 58;
 }
 void SetupView::numberChoices(lv_obj_t *parent, int &y, const std::string &name, unsigned selected,
                               unsigned count, std::function<void(unsigned)> select) {
@@ -609,12 +638,6 @@ void SetupView::action(int id) {
     case 100:
         page(keyboardBack_);
         editing_ = nullptr;
-        break;
-    case 101:
-    case 102:
-        showSecret_ = id == 101;
-        if (textarea_) lv_textarea_set_password_mode(textarea_, !showSecret_);
-        dirty_ = true;
         break;
     case 110:
         coordinator_.begin(now_);

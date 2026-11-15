@@ -5,6 +5,8 @@
 #include "usc/screen.hpp"
 #include "usc/frame.hpp"
 #include "web_assets.hpp"
+#include "usb_api.hpp"
+#include "mbedtls/sha256.h"
 #include "board_p4.h"
 #include "esp_http_server.h"
 #include "esp_timer.h"
@@ -237,6 +239,61 @@ bool authorized(httpd_req_t *req) {
     }
     return true;
 }
+std::string wifiStatus() {
+        auto state = usc::idf::wifiService().status();
+        JsonDocument d;
+        d["connected"] = state.connected;
+        d["connecting"] = state.connecting;
+        d["scanning"] = state.scanning;
+        d["trial"] = state.trial;
+        d["ssid"] = state.ssid;
+        d["ip"] = state.ip;
+        d["error"] = state.error;
+        std::string data;
+        serializeJson(d, data);
+        return data;
+    }
+std::string performanceStatus() {
+        JsonDocument d;
+        d["now"] = nowMs();
+        d["displayCore"] = 1;
+        d["imageCore"] = 0;
+        d["lcdFramebuffers"] = 2;
+        d["alignedDrawBuffers"] = (uintptr_t(screen->pixels().data()) % 64) == 0;
+#ifdef CONFIG_LV_USE_PPA
+        d["lvglPpa"] = true;
+#else
+        d["lvglPpa"] = false;
+#endif
+        d["frames"] = performance.frames.load();
+        d["renderUs"] = performance.renderUs.load();
+        d["renderMaxUs"] = performance.renderMaxUs.load();
+        d["lockWaitMaxUs"] = performance.waitMaxUs.load();
+        d["presentUs"] = performance.presentUs.load();
+        d["encodeUs"] = performance.encodeUs.load();
+        d["frameBytes"] = performance.frameBytes.load();
+        d["imageWaitUs"] = performance.imageWaitUs.load();
+        d["imageSendUs"] = performance.imageSendUs.load();
+        d["imageCompleteUs"] = performance.imageCompleteUs.load();
+        d["imageStage"] = performance.imageStage.load();
+        d["imagePriority"] = 2;
+        d["displayPriority"] = 4;
+        d["controlPriority"] = 8;
+        d["imageWorkers"] = 2;
+        d["networkStackFree"] = idf::networkStackFree();
+        d["imageActive"] = performance.imageActive.load();
+        d["snapshotBuffers"] = 4;
+        d["captureUs"] = performance.captureUs.load();
+        d["skippedSnapshots"] = performance.skippedSnapshots.load();
+        char image[65];
+        const auto *description = esp_app_get_description();
+        for (unsigned i = 0; i < 32; ++i)
+            snprintf(image + i * 2, 3, "%02x", description->app_elf_sha256[i]);
+        d["image"] = image;
+        std::string data;
+        serializeJson(d, data);
+        return data;
+    }
 esp_err_t handler(httpd_req_t *req) {
     std::string_view path(req->uri);
     path = path.substr(0, path.find('?'));
@@ -323,61 +380,11 @@ esp_err_t handler(httpd_req_t *req) {
             return ESP_FAIL;
         offset += n;
     }
-    if (path == "/api/v1/wifi" && req->method == HTTP_GET) {
-        auto state = usc::idf::wifiService().status();
-        JsonDocument d;
-        d["connected"] = state.connected;
-        d["connecting"] = state.connecting;
-        d["scanning"] = state.scanning;
-        d["trial"] = state.trial;
-        d["ssid"] = state.ssid;
-        d["ip"] = state.ip;
-        d["error"] = state.error;
-        std::string data;
-        serializeJson(d, data);
-        return send(req, 200, data);
-    }
-    if (path == "/api/v1/performance" && req->method == HTTP_GET) {
-        JsonDocument d;
-        d["now"] = nowMs();
-        d["displayCore"] = 1;
-        d["imageCore"] = 0;
-        d["lcdFramebuffers"] = 2;
-        d["alignedDrawBuffers"] = (uintptr_t(screen->pixels().data()) % 64) == 0;
-#ifdef CONFIG_LV_USE_PPA
-        d["lvglPpa"] = true;
-#else
-        d["lvglPpa"] = false;
-#endif
-        d["frames"] = performance.frames.load();
-        d["renderUs"] = performance.renderUs.load();
-        d["renderMaxUs"] = performance.renderMaxUs.load();
-        d["lockWaitMaxUs"] = performance.waitMaxUs.load();
-        d["presentUs"] = performance.presentUs.load();
-        d["encodeUs"] = performance.encodeUs.load();
-        d["frameBytes"] = performance.frameBytes.load();
-        d["imageWaitUs"] = performance.imageWaitUs.load();
-        d["imageSendUs"] = performance.imageSendUs.load();
-        d["imageCompleteUs"] = performance.imageCompleteUs.load();
-        d["imageStage"] = performance.imageStage.load();
-        d["imagePriority"] = 2;
-        d["displayPriority"] = 4;
-        d["controlPriority"] = 8;
-        d["imageWorkers"] = 2;
-        d["networkStackFree"] = idf::networkStackFree();
-        d["imageActive"] = performance.imageActive.load();
-        d["snapshotBuffers"] = 4;
-        d["captureUs"] = performance.captureUs.load();
-        d["skippedSnapshots"] = performance.skippedSnapshots.load();
-        char image[65];
-        const auto *description = esp_app_get_description();
-        for (unsigned i = 0; i < 32; ++i)
-            snprintf(image + i * 2, 3, "%02x", description->app_elf_sha256[i]);
-        d["image"] = image;
-        std::string data;
-        serializeJson(d, data);
-        return send(req, 200, data);
-    }
+    if (path == "/api/v1/wifi" && req->method == HTTP_GET)
+        return send(req, 200, wifiStatus());
+
+    if (path == "/api/v1/performance" && req->method == HTTP_GET)
+        return send(req, 200, performanceStatus());
     if (path == "/api/v1/frame/stream" && req->method == HTTP_GET) {
         xSemaphoreTake(frameMutex, portMAX_DELAY);
         auto frame = latestFrame;
@@ -428,6 +435,99 @@ esp_err_t handler(httpd_req_t *req) {
             result = app->request(req->method == HTTP_GET ? "GET" : "POST", path, body, nowMs());
     }
     return send(req, result.status, result.body);
+}
+usc::idf::UsbReply usbRequest(const UsbRequest &request, const usc::idf::UsbRead &read) {
+    using usc::idf::UsbReply;
+    const auto &path = request.path;
+    const bool post = request.method == "POST";
+    if (!post && path == "/api/v1/wifi") return {200, wifiStatus()};
+    if (!post && path == "/api/v1/performance") return {200, performanceStatus()};
+    if (!post && (path == "/api/v1/frame" || path == "/api/v1/screen" || path.starts_with("/api/v1/frame?base="))) {
+        const auto at = nowMs();
+        snapshotRequested = true;
+        std::shared_ptr<const PublishedFrame> frame;
+        do {
+            xSemaphoreTake(frameMutex, portMAX_DELAY); frame = latestFrame; xSemaphoreGive(frameMutex);
+            if (frame && int32_t(frame->sampledAt - at) >= 0) break;
+            snapshotRequested = true;
+            vTaskDelay(pdMS_TO_TICKS(5));
+        } while (!elapsed(nowMs(), at, 1000));
+        if (!frame || int32_t(frame->sampledAt - at) < 0)
+            return {503, "{\"error\":\"frame_unavailable\"}"};
+        if (path == "/api/v1/screen") {
+            auto bytes = std::make_shared<std::vector<uint8_t>>(frame->pixels->size() * 2);
+            memcpy(bytes->data(), frame->pixels->data(), bytes->size());
+            return {200, "{\"width\":800,\"height\":480,\"format\":\"rgb565le\"}", bytes};
+        }
+        uint32_t base = 0;
+        const bool delta = path.starts_with("/api/v1/frame?base=");
+        if (delta) {
+            const auto value = std::string_view(path).substr(19);
+            const auto parsed = std::from_chars(value.data(), value.data()+value.size(), base);
+            if (parsed.ec != std::errc{} || parsed.ptr != value.data()+value.size())
+                return {400, "{\"error\":\"invalid_frame_base\"}"};
+        }
+        return {200, "{\"format\":\"USF1\"}", encodeImage(*frame, delta, base)};
+    }
+    if (post && path == "/api/v1/ota") {
+        const auto *partition = esp_ota_get_next_update_partition(nullptr);
+        if (!partition || request.bytes < 1024 || request.bytes > partition->size)
+            return {400, "{\"error\":\"image_size\"}"};
+        auto buffer = std::unique_ptr<uint8_t[]>(new (std::nothrow) uint8_t[4096]);
+        if (!buffer) return {503, "{\"error\":\"update_memory\"}"};
+        {
+            Lock lock;
+            if (updating) return {409, "{\"error\":\"update_busy\"}"};
+            updating = true; screen->cancel(nowMs()); app->runtime().shutdown(nowMs());
+        }
+        esp_ota_handle_t update = 0;
+        auto error = esp_ota_begin(partition, request.bytes, &update);
+        mbedtls_sha256_context hash;
+        mbedtls_sha256_init(&hash); mbedtls_sha256_starts(&hash, 0);
+        size_t left = request.bytes;
+        while (error == ESP_OK && left) {
+            int n = read(buffer.get(), std::min(left, size_t(4096)));
+            if (n <= 0) { error = ESP_ERR_TIMEOUT; break; }
+            mbedtls_sha256_update(&hash, buffer.get(), n);
+            error = esp_ota_write(update, buffer.get(), n); left -= n;
+        }
+        std::array<unsigned char, 32> digest{};
+        mbedtls_sha256_finish(&hash, digest.data()); mbedtls_sha256_free(&hash);
+        constexpr char digits[] = "0123456789abcdef";
+        std::string checksum;
+        for (auto b : digest) { checksum += digits[b >> 4]; checksum += digits[b & 15]; }
+        if (error == ESP_OK && checksum != request.sha256) error = ESP_ERR_INVALID_CRC;
+        if (error == ESP_OK) error = esp_ota_end(update);
+        else if (update) esp_ota_abort(update);
+        if (error == ESP_OK) error = esp_ota_set_boot_partition(partition);
+        if (error != ESP_OK) {
+            Lock lock; updating = false;
+            return {400, error == ESP_ERR_TIMEOUT ? "{\"error\":\"upload_timeout\"}" :
+                error == ESP_ERR_INVALID_CRC ? "{\"error\":\"sha256_mismatch\"}" : "{\"error\":\"image_rejected\"}"};
+        }
+        return {200, "{\"result\":\"restarting\"}", {}, true};
+    }
+    Lock lock;
+    if (updating && post) return {423, "{\"error\":\"updating\"}"};
+    if (post && path == "/api/v1/restart") {
+        screen->cancel(nowMs()); app->runtime().shutdown(nowMs()); updating = true;
+        return {200, "{\"result\":\"restarting\"}", {}, true};
+    }
+    if (post && (path == "/api/v1/touch" || path == "/api/v1/page")) {
+        JsonDocument d;
+        if (deserializeJson(d, request.body)) return {400, "{\"error\":\"invalid_json\"}"};
+        if (path.ends_with("touch")) {
+            if (!d["x"].is<double>() || !d["y"].is<double>() || !d["down"].is<bool>() ||
+                d["x"].as<double>() < 0 || d["x"].as<double>() >= 800 ||
+                d["y"].as<double>() < 0 || d["y"].as<double>() >= 480)
+                return {400, "{\"error\":\"touch_coordinates\"}"};
+            screen->touch({d["healthy"] | true, d["down"] | false,
+                {d["x"].as<double>(), d["y"].as<double>()}, nowMs(), 1});
+        } else screen->page(d["index"] | 0u, nowMs());
+        return {};
+    }
+    auto response = app->request(request.method, path, request.body, nowMs());
+    return {response.status, std::move(response.body)};
 }
 void controls(void *) {
     Millis restartAt = 0;
@@ -649,6 +749,7 @@ extern "C" void app_main() {
         get.method = HTTP_POST;
         httpd_register_uri_handler(server, &get);
     }
+    if (!usc::idf::usbApiStart(usbRequest)) ESP_LOGE("usc", "USB API start failed");
     xTaskCreatePinnedToCore(controls, "usc-control", 12288, nullptr, 8, nullptr, 0);
     xTaskCreatePinnedToCore(display, "usc-display", 12288, nullptr, 4, nullptr, 1);
     if (error.empty() && network)

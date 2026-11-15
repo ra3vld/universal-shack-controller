@@ -15,6 +15,7 @@ if(USC_HOST)
   src/runtime.cpp
   src/setup.cpp
   src/setup_services.cpp
+  src/usb_protocol.cpp
   src/types.cpp
   src/wifi.cpp
 )

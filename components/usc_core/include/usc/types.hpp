@@ -48,7 +48,8 @@ enum class Op {
     Antenna,
     Route,
     Disconnect,
-    ResetFault
+    ResetFault,
+    Confirm
 };
 const char *name(Op);
 bool parseOp(std::string_view, Op &);
@@ -87,6 +88,7 @@ struct Snapshot {
     uint32_t sequence = 0;
     Millis sampledAt = 0, ageMs = UINT32_MAX;
     bool connected = false, busy = false, simulated = false;
+    bool pendingAz = false, pendingEl = false;
     Evidence evidence = Evidence::Unknown;
     double az = NAN, el = NAN, targetAz = NAN, targetEl = NAN, speedAz = NAN, speedEl = NAN;
     double minimumAz = 0, maximumAz = 450, minimumEl = 0, maximumEl = 180;

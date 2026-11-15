@@ -371,6 +371,8 @@ bool decodeCommand(JsonVariantConst d, Command &c, std::string &error) {
     return true;
 }
 void encodeSnapshot(JsonVariant d, const Snapshot &s) {
+    d["pendingAz"] = s.pendingAz;
+    d["pendingEl"] = s.pendingEl;
     d["id"] = s.id;
     d["label"] = s.label;
     d["kind"] = name(s.kind);

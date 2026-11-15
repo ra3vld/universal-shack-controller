@@ -56,8 +56,10 @@ Snapshot Rotator::snapshot(Millis now) const {
     s.capabilities.variableSpeed = core_.variableSpeed(0);
     s.az = core_.axes[0].calibrated ? core_.axes[0].current : NAN;
     s.el = core_.axes[1].calibrated ? core_.axes[1].current : NAN;
-    s.targetAz = core_.targetKnown ? core_.axes[0].target : NAN;
-    s.targetEl = core_.targetKnown ? core_.axes[1].target : NAN;
+    s.pendingAz = core_.pendingValid && core_.pending.hasAz;
+    s.pendingEl = core_.pendingValid && core_.pending.hasEl;
+    s.targetAz = s.pendingAz ? core_.pending.az : core_.targetKnown ? core_.axes[0].target : NAN;
+    s.targetEl = s.pendingEl ? core_.pending.el : core_.targetKnown ? core_.axes[1].target : NAN;
     s.speedAz = core_.runtimeSpeedLimit(0) > 0
                     ? 100 * core_.runtimeSpeed(0) / core_.runtimeSpeedLimit(0)
                     : NAN;
@@ -81,6 +83,9 @@ Reply Rotator::command(const Command &c, Millis now) {
         if (io_)
             io_->stop();
         result = forkrot::Result::Ok;
+        break;
+    case Op::Confirm:
+        result = core_.execute(now);
         break;
     case Op::Target:
         result = core_.target({float(c.a), float(c.b), true, core_.model == forkrot::Model::G5500},

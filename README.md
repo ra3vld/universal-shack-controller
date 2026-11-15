@@ -55,7 +55,7 @@ The wizard supports MQTT connection tests, UDP/MQTT device search, Yaesu and PWM
 - Local LDG UART protocol/controller, antenna and tuning automation, TCI telemetry, memory/full tune, bypass, modes and two antenna ports.
 - Remote G5500 HUD over UDP, UART and RS-485; legacy Remote-LDGControl over HTTP/MQTT; USC devices over UDP/MQTT.
 - GPIO, 74HC595 chains, PCF8575 and PCA9685 channel drivers. Relay matrices support ordinary/latching relays, per-input inhibit, break-before-make, PTT/TCI/RF checks and frequency rules.
-- [HTTP/USC API](docs/api.md), binary OTA upload, confirmed/trial configuration, desktop simulation and English/Russian browser interface.
+- [HTTP/USC API](docs/api.md), [USB control API](docs/usb-api.md), binary OTA upload, confirmed/trial configuration, desktop simulation and English/Russian browser interface.
 
 This is an initial integration, with [explicit compatibility limits](docs/compatibility.md). It does **not yet provide complete feature parity** with both donor applications. See that table before replacing an existing controller.
 

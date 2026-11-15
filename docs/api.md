@@ -2,6 +2,8 @@
 
 [Русская версия](api.ru.md) · [Home](../README.md)
 
+The same application API is available without networking through the [USB control API](usb-api.md).
+
 HTTP JSON uses `/api/v1`. Every POST requires `X-USC-Request: 1`. When configured, send `Authorization: Bearer <network.password>`. Browser requests must have a matching Origin/Host. API secrets are never returned by configuration reads.
 
 | Method/path | Request / response |
@@ -42,7 +44,7 @@ Read `/state` immediately before a command. Copy its device `epoch` **as a strin
 {"device":"rotor","request":"unique-request-id","owner":"browser-session","epoch":"18446744000000000001","expires":123950,"op":"target","a":90,"b":45}
 ```
 
-`op`: `stop`, `target`, `jog`, `release`, `mode`, `preset`, `save_preset`, `speed`, `memory_tune`, `full_tune`, `bypass`, `antenna`, `route`, `disconnect`, `reset_fault`. Availability depends on the device. Angles are degrees; `speed.a` is 0…100 percent with `index` selecting the axis. Ports, presets and inputs are zero-based. For rotators the modes use the original enum; for tuners index 0=manual, 1=auto, 2=controlled.
+`op`: `confirm`, `stop`, `target`, `jog`, `release`, `mode`, `preset`, `save_preset`, `speed`, `memory_tune`, `full_tune`, `bypass`, `antenna`, `route`, `disconnect`, `reset_fault`. Availability depends on the device. Angles are degrees; `speed.a` is 0…100 percent with `index` selecting the axis. Ports, presets and inputs are zero-based. For rotators the modes use the original enum; for tuners index 0=manual, 1=auto, 2=controlled.
 
 Manual jog/release additionally require `gesture`, increasing nonzero `serial`, and a stable `owner`. Jog `a`/`b` are signed movement demand. Set `leaseMs` between 50 and 1000, and `expires` no later than that lease. Renew while holding and release the same gesture on UP. Do not reuse a gesture after a context change. STOP is a separate immediate action. Network peers get a source-bound owner; `auto` is reserved for internal routing.
 

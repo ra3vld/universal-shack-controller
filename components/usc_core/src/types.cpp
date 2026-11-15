@@ -33,7 +33,8 @@ static constexpr std::pair<Op, const char *> operations[] = {{Op::Stop, "stop"},
                                                              {Op::Antenna, "antenna"},
                                                              {Op::Route, "route"},
                                                              {Op::Disconnect, "disconnect"},
-                                                             {Op::ResetFault, "reset_fault"}};
+                                                             {Op::ResetFault, "reset_fault"},
+                                                             {Op::Confirm, "confirm"}};
 const char *name(Op op) {
     for (auto [id, text] : operations)
         if (op == id)

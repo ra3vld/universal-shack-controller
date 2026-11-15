@@ -421,6 +421,9 @@ void Screen::event(const GestureEvent &event, Millis now) {
         case A::SpeedValue:
             command(w, Op::Speed, now, e.percent, 0, e.axis);
             break;
+        case A::Confirm:
+            command(w, Op::Confirm, now);
+            break;
         case A::Target: {
             const auto target = std::clamp(double(state.geometry.bearing(event.local.x, event.local.y)),
                                            state.elevation ? s.minimumEl : s.minimumAz,
@@ -465,6 +468,7 @@ bool sameVisual(const Snapshot &a, const Snapshot &b) {
     return a.id == b.id && a.label == b.label && a.epoch == b.epoch &&
            a.connected == b.connected && (a.ageMs < 1000) == (b.ageMs < 1000) &&
            a.busy == b.busy && a.simulated == b.simulated && a.mode == b.mode &&
+           a.pendingAz == b.pendingAz && a.pendingEl == b.pendingEl &&
            a.fault == b.fault && a.antenna == b.antenna && a.routes == b.routes &&
            a.capabilities.az == b.capabilities.az && a.capabilities.el == b.capabilities.el &&
            a.capabilities.variableSpeed == b.capabilities.variableSpeed &&
@@ -530,6 +534,8 @@ void Screen::renderWidget(const Widget &w, const Snapshot &s) {
         v.secondaryFeedback = std::isfinite(v.secondaryCurrent);
         v.target = state.elevation ? s.targetEl : s.targetAz;
         v.secondaryTarget = state.elevation ? s.targetAz : s.targetEl;
+        v.pending = state.elevation ? s.pendingEl : s.pendingAz;
+        v.secondaryPending = state.elevation ? s.pendingAz : s.pendingEl;
         v.targetValid = std::isfinite(v.target);
         v.secondaryTargetValid = std::isfinite(v.secondaryTarget);
         // Validity flags carry unknown values; finite placeholders keep view equality stable.

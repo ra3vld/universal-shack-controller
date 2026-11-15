@@ -2,6 +2,8 @@
 
 [English version](api.md) · [Главная](../README.ru.md)
 
+Те же методы доступны без сети через [USB API управления](usb-api.ru.md).
+
 JSON HTTP расположен в `/api/v1`. Каждый POST требует `X-USC-Request: 1`. Если задан пароль, нужен `Authorization: Bearer <network.password>`. Origin и Host браузерного запроса должны совпадать. При чтении конфигурации секреты не возвращаются.
 
 | Метод/путь | Запрос / ответ |
@@ -42,7 +44,7 @@ JSON HTTP расположен в `/api/v1`. Каждый POST требует `X
 {"device":"rotor","request":"unique-request-id","owner":"browser-session","epoch":"18446744000000000001","expires":123950,"op":"target","a":90,"b":45}
 ```
 
-`op`: `stop`, `target`, `jog`, `release`, `mode`, `preset`, `save_preset`, `speed`, `memory_tune`, `full_tune`, `bypass`, `antenna`, `route`, `disconnect`, `reset_fault`. Доступность зависит от устройства. Углы — градусы; `speed.a` — 0…100 процентов, `index` выбирает ось. Порты, пресеты и входы нумеруются с нуля. Режимы поворотки соответствуют исходному enum; тюнера: 0=manual, 1=auto, 2=controlled.
+`op`: `confirm`, `stop`, `target`, `jog`, `release`, `mode`, `preset`, `save_preset`, `speed`, `memory_tune`, `full_tune`, `bypass`, `antenna`, `route`, `disconnect`, `reset_fault`. Доступность зависит от устройства. Углы — градусы; `speed.a` — 0…100 процентов, `index` выбирает ось. Порты, пресеты и входы нумеруются с нуля. Режимы поворотки соответствуют исходному enum; тюнера: 0=manual, 1=auto, 2=controlled.
 
 Для jog/release нужны `gesture`, возрастающий ненулевой `serial`, постоянный `owner`. `a`/`b` jog — величины движения со знаком. `leaseMs` — 50…1000, `expires` не позднее этого срока. Продлевайте разрешение при удержании; при отпускании отправьте release того же жеста. После смены контекста жест не переиспользуется. STOP — отдельное немедленное действие. Владелец сетевой команды привязывается к отправителю; `auto` зарезервирован для внутренней автоматики.
 

@@ -105,8 +105,9 @@ class SetupView {
     lv_obj_t *box(lv_obj_t *, int, int, int, int, uint32_t = 0x101f2d);
     lv_obj_t *button(lv_obj_t *, int, int, int, int, const std::string &, int, bool = false);
     lv_obj_t *choice(lv_obj_t *, int &, const std::string &, bool, std::function<void()>);
-    void binaryChoices(lv_obj_t *, int &, const std::string &, bool,
-                       const std::string &, const std::string &, std::function<void(bool)>, bool = true);
+    void binarySwitch(lv_obj_t *, int &, const std::string &, bool,
+                      const std::string &, const std::string &, std::function<void(bool)>,
+                      bool enabled = true, bool rebuild = true);
     void numberChoices(lv_obj_t *, int &, const std::string &, unsigned, unsigned,
                        std::function<void(unsigned)>);
     lv_obj_t *list();

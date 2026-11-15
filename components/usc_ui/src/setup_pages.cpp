@@ -30,7 +30,7 @@ void SetupView::buildMqttPage() {
            tr("Брокер: ", "Broker: ") + (mqttSettings_.host.empty() ? "..." : mqttSettings_.host), 10);
     button(content, 12, 72, 728, 48, tr("Порт: ", "Port: ") + port_, 11);
     int y = 132;
-    binaryChoices(content, y, "TLS", mqttSettings_.tls, tr("Нет", "No"), tr("Да", "Yes"),
+    binarySwitch(content, y, "TLS", mqttSettings_.tls, tr("Нет", "No"), tr("Да", "Yes"),
         [this](bool value) {
             if (mqttSettings_.tls != value) { mqttSettings_.tls = value; port_ = value ? "8883" : "1883"; }
         });
@@ -123,7 +123,7 @@ void SetupView::buildParametersPage() {
                    [this, axes] { options_.axes = axes; });
         if (options_.backend == SetupBackend::SeparatePwm ||
             options_.backend == SetupBackend::DirPwm || options_.backend == SetupBackend::Bts7960) {
-            binaryChoices(content, y, "PWM", options_.pwmExpander, "GPIO / LEDC", "PCA9685",
+            binarySwitch(content, y, "PWM", options_.pwmExpander, "GPIO / LEDC", "PCA9685",
                 [this](bool value) {
                     if (options_.pwmExpander != value) { options_.pwmExpander = value; address_ = value ? "64" : "0"; }
                 });
@@ -154,15 +154,15 @@ void SetupView::buildParametersPage() {
         auto *maximum = label(content, 670, y + 73, 70, "32", 18, muted);
         lv_obj_set_style_text_align(maximum, LV_TEXT_ALIGN_RIGHT, 0);
         y += 108;
-        binaryChoices(content, y, tr("Активный уровень реле", "Relay active level"),
+        binarySwitch(content, y, tr("Активный уровень реле", "Relay active level"),
                       options_.activeLow, "HIGH", "LOW", [this](bool value) { options_.activeLow = value; });
         if (options_.backend == SetupBackend::Pcf8575 || options_.backend == SetupBackend::Pca9685)
             row(tr("Адрес I2C (dec): ", "I2C address (dec): ") + address_, 51);
-        binaryChoices(content, y, "PTT", options_.ptt, tr("Нет", "None"), tr("Подключить", "Connected"),
+        binarySwitch(content, y, "PTT", options_.ptt, tr("Нет", "None"), tr("Подключить", "Connected"),
                       [this](bool value) { options_.ptt = value; });
-        binaryChoices(content, y, "TX inhibit", options_.inhibit, tr("Нет", "None"), tr("Подключить", "Connected"),
+        binarySwitch(content, y, "TX inhibit", options_.inhibit, tr("Нет", "None"), tr("Подключить", "Connected"),
                       [this](bool value) { options_.inhibit = value; });
-        binaryChoices(content, y, "TCI", options_.tci, tr("Нет", "None"), tr("Подключить", "Connected"),
+        binarySwitch(content, y, "TCI", options_.tci, tr("Нет", "None"), tr("Подключить", "Connected"),
                       [this](bool value) { options_.tci = value; });
         if (options_.tci)
             row(tr("Адрес TCI: ", "TCI address: ") + (options_.tciUri.empty() ? "ws://..." : options_.tciUri), 55);
@@ -232,7 +232,7 @@ void SetupView::buildRemotePage() {
         if (transport_ == SearchTransport::Mqtt)
             row("Topic: " + (remote_.topic.empty() ? "ldg/tuner/..." : remote_.topic), 70);
         else {
-            binaryChoices(content, y, "HTTPS", remote_.https, tr("Нет", "No"), tr("Да", "Yes"),
+            binarySwitch(content, y, "HTTPS", remote_.https, tr("Нет", "No"), tr("Да", "Yes"),
                           [this](bool value) { remote_.https = value; });
             row(tr("Пользователь: ", "User: ") + user_, 71);
             row(tr("Пароль: ", "Password: ") + (password_.empty() ? "..." : "********"), 72);
@@ -361,14 +361,14 @@ void SetupView::buildInputOptionsPage() {
     title(tr("Органы ввода / ", "Controls / ") + inputTarget_);
     auto *content = list();
     int y = 12;
-    binaryChoices(content, y, tr("Кнопки", "Buttons"), buttons_, tr("Нет", "No"), tr("Да", "Yes"),
+    binarySwitch(content, y, tr("Кнопки", "Buttons"), buttons_, tr("Нет", "No"), tr("Да", "Yes"),
                   [this](bool value) { buttons_ = value; });
     bool rotor = false;
     for (auto d : coordinator_.draft().devices.as<JsonArrayConst>())
         if (inputTarget_ == (d["id"] | "")) rotor = std::string_view(d["kind"] | "") == "rotator";
-    binaryChoices(content, y, tr("Джойстик", "Joystick"), joystick_, tr("Нет", "No"), tr("Да", "Yes"),
+    binarySwitch(content, y, tr("Джойстик", "Joystick"), joystick_, tr("Нет", "No"), tr("Да", "Yes"),
                   [this](bool value) { joystick_ = value; }, rotor);
-    binaryChoices(content, y, tr("Кнопка джойстика STOP", "Joystick STOP button"), joystickButton_,
+    binarySwitch(content, y, tr("Кнопка джойстика STOP", "Joystick STOP button"), joystickButton_,
                   tr("Нет", "No"), tr("Да", "Yes"), [this](bool value) { joystickButton_ = value; });
     choice(content, y, tr("Входы кнопок: GPIO", "Button inputs: GPIO"), buttonIo_.empty(),
            [this] { buttonIo_.clear(); });
@@ -410,12 +410,12 @@ void SetupView::buildButtonActionsPage() {
             }
             if (!p["joystick"].isNull()) {
                 auto j = p["joystick"].as<JsonVariant>();
-                binaryChoices(content, y, tr("Инверсия X", "Invert X"), j["invertX"] | false, "OFF", "ON",
+                binarySwitch(content, y, tr("Инверсия X", "Invert X"), j["invertX"] | false, "OFF", "ON",
                               [j](bool value) { j["invertX"] = value; });
-                binaryChoices(content, y, tr("Инверсия Y", "Invert Y"), j["invertY"] | false, "OFF", "ON",
+                binarySwitch(content, y, tr("Инверсия Y", "Invert Y"), j["invertY"] | false, "OFF", "ON",
                               [j](bool value) { j["invertY"] = value; });
                 if (!j["y"].isNull())
-                    binaryChoices(content, y, tr("Оси", "Axes"), j["swap"] | false,
+                    binarySwitch(content, y, tr("Оси", "Axes"), j["swap"] | false,
                                   "X -> AZ / Y -> EL", "X -> EL / Y -> AZ",
                                   [j](bool value) { j["swap"] = value; });
             }
@@ -478,8 +478,12 @@ void SetupView::buildKeyboardPage() {
         },
         LV_EVENT_VALUE_CHANGED, this);
     if (secret_) {
-        button(root_, 24, 158, 150, 42, tr("Показать", "Show"), 101, showSecret_);
-        button(root_, 190, 158, 150, 42, tr("Скрыть", "Hide"), 102, !showSecret_);
+        int y = 158;
+        binarySwitch(root_, y, tr("Показать пароль", "Show password"), showSecret_,
+                     tr("Нет", "No"), tr("Да", "Yes"), [this](bool value) {
+                         showSecret_ = value;
+                         lv_textarea_set_password_mode(textarea_, !value);
+                     }, true, false);
     }
     auto *kb = formKeyboard(root_, textarea_, numeric_);
     lv_obj_add_event_cb(

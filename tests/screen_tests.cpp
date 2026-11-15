@@ -224,6 +224,27 @@ static void directTouch() {
     touch({true, true, modePoint, 150, 0});
     assert(rotor->snapshot(150).mode == "manual");
     touch({true, false, modePoint, 160, 0});
+    // An external target must remain pending until the rendered confirmation is pressed.
+    auto *core = &rotor->localRotator()->core();
+    assert(core && core->target({110, 0, true, false}, true, 200) == forkrot::Result::Pending);
+    app.tick(201); screen.render(201);
+    assert(rotor->snapshot(201).pendingAz && !rotor->snapshot(201).pendingEl);
+    assert(rotor->snapshot(201).targetAz == 110 && !rotor->snapshot(201).busy);
+    lv_obj_t *confirmation = nullptr;
+    for (auto *d = lv_display_get_next(nullptr); d; d = lv_display_get_next(d)) {
+        auto *root = lv_display_get_screen_active(d);
+        if (auto *o = visibleLabel(root, "ЕХАТЬ · AZ")) confirmation = o;
+        if (auto *o = visibleLabel(root, "ЕХАТЬ")) confirmation = o;
+    }
+    assert(confirmation);
+    capture(screen, "network-pending-confirmation");
+    lv_area_t confirmArea; lv_obj_get_coords(confirmation, &confirmArea);
+    Point confirmPoint{(confirmArea.x1+confirmArea.x2)/2., (confirmArea.y1+confirmArea.y2)/2.};
+    touch({true,true,confirmPoint,220,0});
+    touch({true,false,confirmPoint,230,0});
+    assert(!core->pendingValid && rotor->snapshot(230).busy);
+    core->stopNow(-1,240);
+    touch({true, false, modePoint, 160, 0});
     app.tick(170);
     screen.render(170);
     capture(screen, "mode-bottom-idle");
