@@ -616,6 +616,15 @@ void PanelUi::configureLayout(const PanelView &v) {
       if(candidate->line_height+gap<=bottom-top) {font(actionLabel_,candidate);break;}
     }
   }
+  if(v.bottomModeButton && !v.speedScreen && !v.hudSelector) {
+    // Keep mode and STOP in separate corners above the shared status rail.
+    // Режим и STOP занимают разные углы над общей строкой состояния.
+    lv_obj_set_pos(modeButton_,p(12),height_-p(76));
+    lv_obj_set_size(modeButton_,p(160),p(44));
+    lv_obj_set_pos(actionButton_,width_-p(172),height_-p(76));
+    lv_obj_set_size(actionButton_,p(160),p(44));
+    font(actionLabel_,&panel_font_28);
+  }
   lv_obj_center(actionLabel_);
   lv_obj_set_pos(speedBack_,x(showStop?100:160),y(374));
   lv_obj_set_width(speedBack_,p(showStop?130:160));
@@ -686,7 +695,9 @@ void PanelUi::layoutCurrent(const PanelView &v) {
   if(!compact) {obstacle(bounds(wifi_));obstacle(bounds(wifiSlash_));obstacle(bounds(wifiAp_));}
   if(!lv_obj_is_hidden(mqtt_))obstacle(bounds(mqtt_));
   int top=gap,bottom=height_-gap;
-  for(const auto &r:{touchLayout_.mode,touchLayout_.name,touchLayout_.axis,touchLayout_.settings})
+  if(!v.bottomModeButton && touchLayout_.mode.width)
+    top=std::max(top,int(touchLayout_.mode.y+touchLayout_.mode.height)+gap);
+  for(const auto &r:{touchLayout_.name,touchLayout_.axis,touchLayout_.settings})
     if(r.width)top=std::max(top,int(r.y+r.height)+gap);
   for(auto *obj:{targetCaption_,target_,secondaryTarget_,status_,ip_,heap_})
     if(!lv_obj_is_hidden(obj)&&lv_label_get_text(obj)[0])bottom=std::min(bottom,int(bounds(obj).y)-gap);
@@ -791,7 +802,7 @@ void PanelUi::setPressed(panel::TouchAction action) {
 }
 void PanelUi::updateConnectionIndicator(const PanelView &v,panel::ConnectionWarning warning) {
   using Warning=panel::ConnectionWarning;
-  const bool compact=diameter_<320,showMqtt=warning==Warning::MqttLost;
+  const bool compact=diameter_<320 || !v.connectionIndicators,showMqtt=warning==Warning::MqttLost;
   lv_obj_set_hidden(wifi_,compact || (warning!=Warning::WifiLost && warning!=Warning::WifiWeak));
   lv_obj_set_hidden(wifiSlash_,compact || warning!=Warning::WifiLost);
   lv_obj_set_hidden(mqtt_,compact || !showMqtt);
@@ -802,7 +813,7 @@ void PanelUi::updateConnectionIndicator(const PanelView &v,panel::ConnectionWarn
 }
 void PanelUi::update(const PanelView &v) {
   const auto shown=presentation_.update(v,lv_tick_get());
-  const auto warning=diameter_<320?panel::ConnectionWarning::None:connectionIndicator_.update(v,lv_tick_get());
+  const auto warning=diameter_<320 || !v.connectionIndicators?panel::ConnectionWarning::None:connectionIndicator_.update(v,lv_tick_get());
   if(previousValid_ && previous_==v && presented_==shown) {
     if(warning!=connectionWarning_)updateConnectionIndicator(v,warning);
     return;

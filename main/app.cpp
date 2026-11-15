@@ -12,6 +12,8 @@
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_app_desc.h"
+#include "esp_heap_caps.h"
+#include "esp_netif.h"
 #include "nvs_flash.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -24,6 +26,7 @@ using namespace usc;
 Application *app = nullptr;
 usc::idf::Factory *factory = nullptr;
 Screen *screen = nullptr;
+std::string startupError;
 SemaphoreHandle_t mutex = nullptr;
 bool updating = false;
 SemaphoreHandle_t frameMutex = nullptr;
@@ -328,6 +331,7 @@ void controls(void *) {
 void display(void *) {
     bool firstFrame = true;
     Millis rendered = 0;
+    Millis diagnosticsAt = 0;
     int x = 0, y = 0;
     auto wake = xTaskGetTickCount();
     for (;;) {
@@ -351,6 +355,21 @@ void display(void *) {
             if (!updating)
                 screen->touch({read == ESP_OK, pressed, {double(x), double(y)}, now, 0});
             if (firstFrame || elapsed(now, rendered, 40)) {
+                if (firstFrame || elapsed(now, diagnosticsAt, 1000)) {
+                    SystemDiagnostics status;
+                    status.freeRam = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+                    status.freePsram = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+                    status.error = startupError;
+                    auto *ap = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
+                    esp_netif_ip_info_t ip{};
+                    if (ap && esp_netif_is_netif_up(ap) && esp_netif_get_ip_info(ap, &ip) == ESP_OK && ip.ip.addr) {
+                        char address[16];
+                        snprintf(address, sizeof address, IPSTR, IP2STR(&ip.ip));
+                        status.apIp = address;
+                    }
+                    screen->diagnostics(std::move(status));
+                    diagnosticsAt = now;
+                }
                 auto started = esp_timer_get_time();
                 screen->render(now);
                 auto duration = uint32_t(esp_timer_get_time() - started);
@@ -401,6 +420,7 @@ extern "C" void app_main() {
     if (!app->begin(nowMs(), error)) {
         ESP_LOGE("usc", "Configuration: %s", error.c_str());
     }
+    startupError = error;
     mutex = xSemaphoreCreateMutex();
     frameMutex = xSemaphoreCreateMutex();
     frameQueue = xQueueCreate(2, sizeof(FrameJob *));
@@ -409,6 +429,7 @@ extern "C" void app_main() {
     static usc::Screen displayScreen(*app);
     screen = &displayScreen;
     bool network = usc::idf::networkStart(app->config());
+    if (!network) startupError += (startupError.empty() ? "" : " · ") + std::string("network_start");
     screen->attachWifi(usc::idf::wifiService());
     screen->attachSetup(usc::idf::mqttService(), usc::idf::discoveryService());
     httpd_config_t http = HTTPD_DEFAULT_CONFIG();

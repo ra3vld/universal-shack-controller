@@ -324,7 +324,7 @@ static void workspaceNavigation() {
         assert(!s.busy);
     // Opening settings still permits a deliberate change of the connected network.
     // Настройки сети доступны и после перехода к работе.
-    ui.point(400, 468);
+    ui.point(720, 468);
     assert(ui.view().visible());
     ui.click("Настройки сети");
     assert(ui.view().page() == WifiView::Page::Networks);

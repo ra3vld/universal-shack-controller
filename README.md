@@ -8,6 +8,8 @@ The screen contains a configurable viewport, initially 5×3 cells. Its field can
 
 Drag a widget title, empty space or the bottom rail to scroll. Device gestures retain their original widget until release, including when crossing another widget. Manual movement uses a renewable lease; lost touch cancels it. Use the page selector in the browser or tap the left/right ends of the bottom rail to change pages.
 
+In the full rotator widget, touch or drag the circular scale to send a target immediately in either manual or automatic mode. No Go confirmation is required. Change Manual/Auto at the lower left of the widget; STOP appears at the lower right during motion.
+
 ## Build and run
 
 Install ESP-IDF **v5.5.5** with the ESP32-P4 tools and activate its `export.sh` environment. CMake ≥3.22, Ninja and Python are required.

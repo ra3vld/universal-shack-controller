@@ -9,6 +9,7 @@
 #include <cstring>
 LV_FONT_DECLARE(crowpanel_font_22)
 LV_FONT_DECLARE(crowpanel_font_28)
+LV_FONT_DECLARE(panel_font_18)
 namespace usc {
 namespace {
 unsigned firstWidgetPage(const Layout &layout) {
@@ -41,8 +42,8 @@ lv_obj_t *label(lv_obj_t *parent, int x, int y, int width, const std::string &te
     lv_obj_set_style_text_font(o, size >= 28 ? &text28 : size >= 20 ? &text22 : &text14, 0);
     return o;
 }
-lv_display_t *display(std::vector<uint16_t> &buffer) {
-    auto *d = lv_display_create(480, 480);
+lv_display_t *display(std::vector<uint16_t> &buffer, unsigned width = 480, unsigned height = 480) {
+    auto *d = lv_display_create(width, height);
     lv_display_set_color_format(d, LV_COLOR_FORMAT_RGB565);
     lv_display_set_buffers(d, buffer.data(), nullptr, buffer.size() * 2,
                            LV_DISPLAY_RENDER_MODE_FULL);
@@ -111,7 +112,7 @@ std::vector<WidgetButton> widgetButtons(const Widget &w, const Snapshot &s, unsi
 }
 Screen::Screen(Application &app, unsigned width, unsigned height)
     : app_(app), width_(width), height_(height), pixels_(width * height), scratch_(480 * 480),
-      generic_(480 * 480), columns_(width) {
+      generic_(480 * 480), columns_(width), footerPixels_(800 * 24) {
     static bool initialized = false;
     if (!initialized) {
         lv_init();
@@ -121,6 +122,28 @@ Screen::Screen(Application &app, unsigned width, unsigned height)
     lv_display_set_default(rotatorDisplay_);
     panel_.create(false);
     genericDisplay_ = display(generic_);
+    footerDisplay_ = display(footerPixels_, 800, 24);
+    lv_display_set_default(footerDisplay_);
+    auto *root = lv_screen_active();
+    lv_obj_remove_style_all(root);
+    lv_obj_set_style_bg_color(root, lv_color_hex(0x162b39), 0);
+    lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
+    lv_obj_set_scrollable(root, false);
+    auto field = [&](int x, int width, bool small = false) {
+        auto *o = label(root, x, small ? 4 : 1, width, "", 14);
+        lv_obj_set_style_text_font(o, small ? &lv_font_montserrat_14 : &panel_font_18, 0);
+        lv_obj_set_height(o, 22);
+        lv_label_set_long_mode(o, LV_LABEL_LONG_SCROLL_CIRCULAR);
+        return o;
+    };
+    previousPage_ = field(4, 20);
+    addresses_ = field(26, 288, true);
+    memory_ = field(320, 175, true);
+    errors_ = field(501, 157);
+    settings_ = field(664, 112);
+    lv_label_set_long_mode(settings_, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_color(settings_, lv_color_hex(0x60debd), 0);
+    nextPage_ = field(780, 20);
     app_.beforeChange([this](Millis now) { cancel(now); });
     layout_ = app_.config().layout;
     page_ = firstWidgetPage(layout_);
@@ -138,6 +161,7 @@ void Screen::attachWifi(WifiService &service) {
     });
 }
 void Screen::attachSetup(MqttService &mqtt, DiscoveryService &discovery) {
+    mqttService_ = &mqtt;
     setup_ = std::make_unique<SetupView>(app_, mqtt, discovery, jc4880p4Profile());
     if (wifi_) {
         wifi_->settingsNavigation(true);
@@ -171,6 +195,7 @@ Screen::~Screen() {
     app_.beforeChange({});
     lv_display_delete(genericDisplay_);
     lv_display_delete(rotatorDisplay_);
+    lv_display_delete(footerDisplay_);
 }
 Reply Screen::command(const Widget &w, Op op, Millis now, double a, double b, int index, int input,
                       uint32_t gesture) {
@@ -245,15 +270,16 @@ void Screen::event(const GestureEvent &event, Millis now) {
     using E = GestureEvent::Type;
     if (event.type == E::Navigate) {
         if (event.local.y >= height_ - 24) {
-            if (wifi_ && std::abs(event.local.x - width_ / 2.) < 100) {
+            const double x = event.local.x * 800 / width_;
+            if (wifi_ && x >= 664 && x < 776) {
                 cancel(now);
                 if (setup_)
                     setup_->openMenu();
                 else
                     wifi_->open();
-            } else if (event.local.x < 80 && page_ > 0)
+            } else if (x < 24 && page_ > 0)
                 page(page_ - 1, now);
-            else if (event.local.x > width_ - 80 && page_ + 1 < layout_.pages.size())
+            else if (x >= 776 && page_ + 1 < layout_.pages.size())
                 page(page_ + 1, now);
         }
         return;
@@ -301,7 +327,6 @@ void Screen::event(const GestureEvent &event, Millis now) {
             break;
         case A::Axis:
             state.elevation = !state.elevation;
-            state.draft = NAN;
             break;
         case A::SpeedOpen:
             state.speed = true;
@@ -312,16 +337,14 @@ void Screen::event(const GestureEvent &event, Millis now) {
         case A::SpeedValue:
             command(w, Op::Speed, now, e.percent, 0, e.axis);
             break;
-        case A::Target:
-            state.draft = std::clamp(double(state.geometry.bearing(event.local.x, event.local.y)),
-                                     state.elevation ? s.minimumEl : s.minimumAz,
-                                     state.elevation ? s.maximumEl : s.maximumAz);
+        case A::Target: {
+            const auto target = std::clamp(double(state.geometry.bearing(event.local.x, event.local.y)),
+                                           state.elevation ? s.minimumEl : s.minimumAz,
+                                           state.elevation ? s.maximumEl : s.maximumAz);
+            command(w, Op::Target, now, state.elevation ? s.az : target,
+                    state.elevation ? target : s.el);
             break;
-        case A::Confirm:
-            if (std::isfinite(state.draft))
-                command(w, Op::Target, now, state.elevation ? s.az : state.draft,
-                        state.elevation ? state.draft : s.el);
-            break;
+        }
         default:
             break;
         }
@@ -355,7 +378,9 @@ void Screen::renderWidget(const Widget &w, const Snapshot &s) {
     if (w.type == "rotator.full") {
         lv_display_set_default(rotatorDisplay_);
         forkrot::PanelView v;
-        v.visible = 0xff;
+        v.visible = forkrot::DisplayName | forkrot::DisplayControllerAddress | forkrot::DisplayAxis;
+        v.connectionIndicators = false;
+        v.bottomModeButton = true;
         v.dualAxis = s.capabilities.el;
         v.enabled = s.connected && s.ageMs < 1000;
         v.elevation = state.elevation;
@@ -364,12 +389,10 @@ void Screen::renderWidget(const Widget &w, const Snapshot &s) {
         v.secondaryCurrent = state.elevation ? s.az : s.el;
         v.feedback = std::isfinite(v.current);
         v.secondaryFeedback = std::isfinite(v.secondaryCurrent);
-        v.target =
-            std::isfinite(state.draft) ? state.draft : (state.elevation ? s.targetEl : s.targetAz);
+        v.target = state.elevation ? s.targetEl : s.targetAz;
         v.secondaryTarget = state.elevation ? s.targetAz : s.targetEl;
         v.targetValid = std::isfinite(v.target);
         v.secondaryTargetValid = std::isfinite(v.secondaryTarget);
-        v.pending = std::isfinite(state.draft);
         v.moving = v.movingNow = s.busy;
         v.autoMode = s.mode != "manual";
         v.minimum = state.elevation ? s.minimumEl : s.minimumAz;
@@ -383,9 +406,7 @@ void Screen::renderWidget(const Widget &w, const Snapshot &s) {
             v.sourceId = v.sourceId * 31 + uint8_t(c);
         v.uncalibrated = !v.feedback;
         v.secondaryUncalibrated = !v.secondaryFeedback;
-        v.statusFault = !s.fault.empty();
-        snprintf(v.status, sizeof v.status, "%s%s", s.simulated ? "SIM · " : "",
-                 s.fault.empty() ? s.label.c_str() : s.fault.c_str());
+        snprintf(v.status, sizeof v.status, "%s%s", s.simulated ? "SIM · " : "", s.label.c_str());
         panel_.update(v);
         lv_refr_now(rotatorDisplay_);
         state.geometry = panel_.touchLayout();
@@ -549,14 +570,67 @@ void Screen::render(Millis now) {
             for (unsigned x = 0; x < std::min(width_, 480u); ++x)
                 pixels_[y * width_ + x + left] = generic_[y * 480 + x];
     }
-    if (wifi_) {
-        wifi_->navigation(pixels_, width_, height_);
-        return;
+    renderFooter(now);
+}
+void Screen::renderFooter(Millis now) {
+    const bool ru = wifi_ ? wifi_->russian()
+                          : std::string_view(app_.config().setup["language"] | "ru") == "ru";
+    const auto wifi = wifiService_ ? wifiService_->status() : WifiStatus{};
+    std::string addresses = "IP " + (wifi.connected && !wifi.ip.empty() ? wifi.ip : "-");
+    if (!diagnostics_.apIp.empty()) addresses += " AP " + diagnostics_.apIp;
+    auto bytes = [](std::optional<size_t> value) {
+        if (!value) return std::string("-");
+        char text[32];
+        if (*value >= 1024 * 1024)
+            snprintf(text, sizeof text, "%.1fM", double(*value) / (1024 * 1024));
+        else snprintf(text, sizeof text, "%zuK", *value / 1024);
+        return std::string(text);
+    };
+    const auto memory = "RAM " + bytes(diagnostics_.freeRam) + " PSRAM " + bytes(diagnostics_.freePsram);
+    std::string errors;
+    auto append = [&](const std::string &text) {
+        if (text.empty()) return;
+        if (!errors.empty()) errors += " · ";
+        errors += text;
+    };
+    append(diagnostics_.error);
+    append(notice_);
+    if (wifiService_) {
+        if (!wifi.error.empty()) append(wifi.error);
+        else if (!wifi.available) append("wifi_unavailable");
+        else if (!wifi.connected && !wifi.connecting &&
+                 !decodeWifi(app_.config().network).ssid.empty())
+            append(ru ? "Wi-Fi: нет связи" : "Wi-Fi: offline");
     }
-    // Permanent, visible navigation rail cannot be mistaken for a device control.
-    for (unsigned y = height_ - 10; y < height_; ++y)
-        for (unsigned x = 0; x < width_; ++x)
-            pixels_[y * width_ + x] =
-                (x > width_ / 2 - 40 && x < width_ / 2 + 40) ? 0x7bef : 0x18e3;
+    if (mqttService_) {
+        auto mqtt = mqttService_->status();
+        if (!mqtt.error.empty()) append(mqtt.error);
+        else if (!decodeMqtt(app_.config().network).host.empty() && !mqtt.connected && !mqtt.connecting)
+            append(ru ? "MQTT: нет связи" : "MQTT: offline");
+    }
+    for (const auto &s : app_.runtime().snapshots(now)) {
+        if (!s.fault.empty()) append(s.label + ": " + s.fault);
+        else if (!s.connected || s.ageMs >= 1000)
+            append(s.label + (ru ? ": нет связи" : ": offline"));
+    }
+    auto set = [](lv_obj_t *o, const std::string &text) {
+        if (text != lv_label_get_text(o)) lv_label_set_text(o, text.c_str());
+    };
+    set(addresses_, addresses);
+    set(memory_, memory);
+    set(errors_, errors.empty() ? (ru ? "Ошибок нет" : "No errors") : errors);
+    lv_obj_set_style_text_color(errors_, lv_color_hex(errors.empty() ? 0x8ea5b8 : 0xff6b6b), 0);
+    set(settings_, wifi_ ? (ru ? "Настройки" : "Settings") : "");
+    set(previousPage_, page_ > 0 ? "<" : "");
+    set(nextPage_, page_ + 1 < layout_.pages.size() ? ">" : "");
+    lv_timer_handler();
+    lv_refr_now(footerDisplay_);
+    const unsigned rows = std::min(height_, 24u);
+    for (unsigned y = 0; y < rows; ++y)
+        for (unsigned x = 0; x < width_; ++x) {
+            auto &pixel = pixels_[(height_ - rows + y) * width_ + x];
+            auto next = footerPixels_[y * 800 + x * 800 / width_];
+            pixel = next;
+        }
 }
 } // namespace usc
