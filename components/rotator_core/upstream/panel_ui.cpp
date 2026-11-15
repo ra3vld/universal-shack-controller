@@ -190,6 +190,22 @@ void PanelUi::updateLimitBand(std::array<uint8_t,180> &band,uint8_t lower,uint8_
     band[i]=std::max(tail(minimum_-bearing,lower),tail(bearing-maximum_,upper));
   }
 }
+void PanelUi::drawMode(lv_event_t *event) {
+  auto &self=*static_cast<PanelUi *>(lv_event_get_user_data(event));
+  if(!self.triangleMode_)return;
+  lv_area_t r;lv_obj_get_coords(self.modeButton_,&r);
+  auto *layer=lv_event_get_layer(event);
+  lv_draw_triangle_dsc_t triangle;lv_draw_triangle_dsc_init(&triangle);
+  triangle.p[0]={r.x1,r.y1};triangle.p[1]={r.x1,r.y2};triangle.p[2]={r.x2,r.y2};
+  triangle.color=lv_obj_get_style_bg_color(self.modeButton_,LV_PART_MAIN);
+  triangle.opa=LV_OPA_COVER;
+  lv_draw_triangle(layer,&triangle);
+  lv_draw_line_dsc_t line;lv_draw_line_dsc_init(&line);
+  line.color=lv_color_hex(0x64717e);line.width=1;line.opa=LV_OPA_COVER;
+  for(unsigned i=0;i<3;++i) {
+    line.p1=triangle.p[i];line.p2=triangle.p[(i+1)%3];lv_draw_line(layer,&line);
+  }
+}
 void PanelUi::drawLimits(lv_event_t *event) {
   auto &self = *static_cast<PanelUi *>(lv_event_get_user_data(event));
   auto *layer = lv_event_get_layer(event);
@@ -303,6 +319,7 @@ void PanelUi::create(bool round) {
   modeRect.y += headerOffset;
   modeButton_ = button(modeRect, 0x183329);
   mode_ = buttonLabel(modeButton_,face(22));
+  lv_obj_add_event_cb(modeButton_,drawMode,LV_EVENT_DRAW_MAIN,this);
   range_ = label(65 + headerOffset, 300, 11, muted);
   axis_ = label(132 + headerOffset, 320, 22, muted);
   angle_ = label(170, LV_SIZE_CONTENT, 112, text);
@@ -575,7 +592,7 @@ void PanelUi::configureLayout(const PanelView &v) {
     compactArrowDirection_=direction;
   }
   const bool showStop=v.movingNow;
-  lv_obj_set_hidden(hudName_,!v.hud || !v.shows(DisplayName));
+  lv_obj_set_hidden(hudName_,(!v.hud && !v.deviceSelector) || !v.shows(DisplayName) || v.speedScreen);
   lv_obj_set_hidden(hudAddress_,showStop || !v.hud || !v.shows(DisplayControllerAddress));
   lv_obj_set_hidden(ip_,showStop || (!v.shows(DisplayLocalAddress) && !v.shows(DisplayApAddress)));
   lv_obj_set_hidden(heap_,showStop || !v.shows(DisplayHeap));
@@ -616,20 +633,25 @@ void PanelUi::configureLayout(const PanelView &v) {
       if(candidate->line_height+gap<=bottom-top) {font(actionLabel_,candidate);break;}
     }
   }
-  if(v.bottomModeButton && !v.speedScreen && !v.hudSelector) {
-    // Keep mode and STOP in separate corners above the shared status rail.
-    // Режим и STOP занимают разные углы над общей строкой состояния.
-    lv_obj_set_pos(modeButton_,p(12),height_-p(76));
-    lv_obj_set_size(modeButton_,p(160),p(44));
-    lv_obj_set_pos(actionButton_,width_-p(172),height_-p(76));
-    lv_obj_set_size(actionButton_,p(160),p(44));
-    font(actionLabel_,&panel_font_28);
-  }
+  triangleMode_=v.bottomModeButton && !v.speedScreen && !v.hudSelector;
+  lv_obj_set_style_bg_opa(modeButton_,triangleMode_?LV_OPA_TRANSP:LV_OPA_COVER,0);
+  lv_obj_set_style_border_width(modeButton_,triangleMode_?0:1,0);
+  if(triangleMode_) {
+    const int side=p(64);
+    lv_obj_set_pos(modeButton_,p(8),height_-p(96));
+    lv_obj_set_size(modeButton_,side,side);
+    lv_obj_update_layout(mode_);
+    lv_obj_align(mode_,LV_ALIGN_TOP_LEFT,side/3-lv_obj_get_width(mode_)/2,
+                 2*side/3-lv_obj_get_height(mode_)/2);
+  } else lv_obj_center(mode_);
   lv_obj_center(actionLabel_);
   lv_obj_set_pos(speedBack_,x(showStop?100:160),y(374));
   lv_obj_set_width(speedBack_,p(showStop?130:160));
   lv_obj_set_hidden(settingsButton_,!v.settingsAvailable || v.hud || v.speedScreen || v.hudSelector);
   touchLayout_.mode=bounds(modeButton_);
+  touchLayout_.modeTriangle=triangleMode_;
+  touchLayout_.selectorEpoch=v.sourceId;
+  touchLayout_.selector=v.deviceSelector && !v.speedScreen?bounds(hudName_,p(8)):panel::TouchRect{};
   touchLayout_.axis=v.dualAxis && v.shows(DisplayAxis)?bounds(axis_,p(8)):panel::TouchRect{};
   touchLayout_.name={};
   touchLayout_.nameRadius=p(dialRadius-targetMarkerSize/2-4);
@@ -835,9 +857,9 @@ void PanelUi::update(const PanelView &v) {
   previous_=v;previousValid_=true;
   if(v.menu.open){updateMenu(v);return;}
   lv_obj_set_hidden(menuPanel_,true);
-  lv_obj_set_hidden(hudName_, !v.hud);
+  lv_obj_set_hidden(hudName_, !v.hud && !v.deviceSelector);
   lv_obj_set_hidden(hudAddress_, !v.hud);
-  if (v.hud) set(hudName_,v.hudName);
+  if (v.hud || v.deviceSelector) set(hudName_,v.hudName);
   if (v.hud && !compact) {
     char address[96];
     std::snprintf(address, sizeof address, "%s · %.1f°..%.1f°", v.hudAddress, double(v.minimum), double(v.maximum));
@@ -847,7 +869,7 @@ void PanelUi::update(const PanelView &v) {
   if (v.hudSelector)
     for (unsigned i = 0; i < 3; ++i)
       set(hudRows_[i], v.hudRows[i]);
-  set(mode_, v.autoHour ? "АВТО · 1 ЧАС" : v.autoMode ? "АВТО" : "РУЧНОЙ");
+  set(mode_, v.bottomModeButton ? (v.autoMode ? "A" : "M") : v.autoHour ? "АВТО · 1 ЧАС" : v.autoMode ? "АВТО" : "РУЧНОЙ");
   color(mode_, v.autoMode ? 0x63dfb5 : 0xf0b85c);
   set(axis_,compact?(v.hudSelector?"":v.dualAxis?(v.elevation?"EL":"AZ"):"AZ"):
       !v.hudSelector && v.dualAxis ? (v.elevation ? "ЭЛЕВАЦИЯ · EL" : "АЗИМУТ · AZ") : "");

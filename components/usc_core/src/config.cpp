@@ -148,6 +148,84 @@ std::string encodeConfig(const Configuration &c, bool secrets) {
     serializeJson(d, s);
     return s;
 }
+namespace {
+void references(JsonVariantConst value, const char *key, std::set<std::string> &ids) {
+    if (value.is<JsonObjectConst>()) {
+        if (value[key].is<const char *>()) ids.insert(value[key].as<std::string>());
+        for (auto pair : value.as<JsonObjectConst>()) references(pair.value(), key, ids);
+    } else
+        for (auto item : value.as<JsonArrayConst>()) references(item, key, ids);
+}
+bool referenced(const Configuration &c, const char *key, const std::string &id) {
+    std::set<std::string> ids;
+    for (const auto *doc : {&c.devices, &c.controls, &c.hardware, &c.network, &c.automation})
+        references(doc->as<JsonVariantConst>(), key, ids);
+    return ids.contains(id);
+}
+} // namespace
+bool devicesCanApplyLive(const Configuration &active, const Configuration &next) {
+    if (active.network != next.network) return false;
+    // Network tasks retain peer bindings and MQTT device routing until restart.
+    // Local resources have explicit safe teardown/reinitialization lifecycles.
+    auto remote = [](const JsonDocument &devices) {
+        JsonDocument result;
+        auto list = result.to<JsonArray>();
+        for (auto device : devices.as<JsonArrayConst>()) {
+            std::string_view driver = device["driver"] | "";
+            if (driver != "local" && driver != "simulation") list.add(device);
+        }
+        return result;
+    };
+    return remote(active.devices) == remote(next.devices);
+}
+bool removeDevice(Configuration &c, std::string_view id, std::string &error) {
+    error.clear();
+    Configuration next = c;
+    auto devices = next.devices.as<JsonArray>();
+    bool found = false;
+    std::set<std::string> io, peers, buses;
+    for (size_t i = devices.size(); i-- > 0;)
+        if (id == (devices[i]["id"] | "")) {
+            references(devices[i], "device", io);
+            references(devices[i], "peer", peers);
+            devices.remove(i);
+            found = true;
+        }
+    if (!found) { error = "device_not_found"; return false; }
+    for (auto &page : next.layout.pages)
+        std::erase_if(page.widgets, [&](const auto &widget) { return widget.device == id; });
+    auto controls = next.controls.as<JsonArray>();
+    for (size_t i = controls.size(); i-- > 0;)
+        if (id == (controls[i]["target"] | "")) {
+            references(controls[i], "device", io);
+            controls.remove(i);
+        }
+    auto rules = next.automation.as<JsonArray>();
+    for (size_t i = rules.size(); i-- > 0;)
+        if (id == (rules[i]["device"] | "")) rules.remove(i);
+    auto resources = next.hardware["io"].as<JsonArray>();
+    for (size_t i = resources.size(); i-- > 0;) {
+        std::string resource = resources[i]["id"] | "";
+        if (io.contains(resource) && !referenced(next, "device", resource)) {
+            references(resources[i], "bus", buses);
+            resources.remove(i);
+        }
+    }
+    auto connections = next.network["peers"].as<JsonArray>();
+    for (size_t i = connections.size(); i-- > 0;) {
+        std::string peer = connections[i]["id"] | "";
+        if (peers.contains(peer) && !referenced(next, "peer", peer)) connections.remove(i);
+    }
+    auto busList = next.hardware["buses"].as<JsonArray>();
+    for (size_t i = busList.size(); i-- > 0;) {
+        std::string bus = busList[i]["id"] | "";
+        if (buses.contains(bus) && !referenced(next, "bus", bus)) busList.remove(i);
+    }
+    error = validateConfiguration(next);
+    if (!error.empty()) return false;
+    c = std::move(next);
+    return true;
+}
 std::string validateConfiguration(const Configuration &c) {
     if (c.version != 1)
         return "config_version";

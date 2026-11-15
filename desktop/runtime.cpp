@@ -3,6 +3,7 @@
 #include "wifi.hpp"
 #include "setup.hpp"
 #include <chrono>
+#include <charconv>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -68,6 +69,7 @@ int main(int argc, char **argv) {
     auto start = std::chrono::steady_clock::now();
     Millis rendered = 0;
     uint32_t frameSequence = 0;
+    FrameStream frames;
     std::string input;
     for (;;) {
         auto now = Millis(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -101,6 +103,11 @@ int main(int argc, char **argv) {
                 response["body"] = "{}";
             } else {
                 std::string method = request["method"] | "GET", path = request["path"] | "";
+                std::string query;
+                if (auto separator = path.find('?'); separator != path.npos) {
+                    query = path.substr(separator + 1);
+                    path.resize(separator);
+                }
                 if (path == "/api/v1/wifi" && method == "GET") {
                     auto s = wifi.status();
                     JsonDocument d;
@@ -118,8 +125,18 @@ int main(int argc, char **argv) {
                 } else if ((path == "/api/v1/screen" || path == "/api/v1/frame") && method == "GET") {
                     screen.render(now);
                     std::vector<uint8_t> bytes;
-                    if (path == "/api/v1/frame")
-                        bytes = encodeFrame(screen.pixels(), 800, 480, ++frameSequence, now);
+                    if (path == "/api/v1/frame") {
+                        auto published = frames.publish(screen.pixels(), 800, 480, ++frameSequence, now);
+                        if (query.starts_with("base=")) {
+                            uint32_t base = 0;
+                            auto parsed = std::from_chars(query.data() + 5, query.data() + query.size(), base);
+                            if (parsed.ec != std::errc{} || parsed.ptr != query.data() + query.size()) {
+                                std::cout << "{\"status\":400,\"body\":\"{}\"}" << std::endl;
+                                continue;
+                            }
+                            bytes = *published->packet(base);
+                        } else bytes = encodeFrame(screen.pixels(), 800, 480, frameSequence, now);
+                    }
                     else for (auto pixel : screen.pixels()) {
                         bytes.push_back(pixel & 255);
                         bytes.push_back(pixel >> 8);
@@ -132,6 +149,7 @@ int main(int argc, char **argv) {
                         hex += digits[byte & 15];
                     }
                     std::cout << "{\"status\":200,\"hex\":\"" << hex << "\"}" << std::endl;
+                    continue;
                 } else if (path == "/api/v1/touch" && method == "POST") {
                     JsonDocument body;
                     deserializeJson(body, request["body"].as<std::string>());

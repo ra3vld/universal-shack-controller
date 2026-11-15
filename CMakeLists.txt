@@ -23,4 +23,9 @@ else()
   set(SDKCONFIG_DEFAULTS "${CMAKE_SOURCE_DIR}/boards/jc4880p4.defaults")
   include($ENV{IDF_PATH}/tools/cmake/project.cmake)
   project(universal_shack_controller VERSION 0.1.0)
+  idf_component_get_property(usc_lvgl_target lvgl__lvgl COMPONENT_LIB)
+  target_compile_options(${usc_lvgl_target} PRIVATE -O2)
+  set_property(SOURCE "${CMAKE_SOURCE_DIR}/managed_components/lvgl__lvgl/src/draw/espressif/ppa/lv_draw_ppa_buf.c"
+      TARGET_DIRECTORY ${usc_lvgl_target} APPEND PROPERTY COMPILE_OPTIONS
+      "-include${CMAKE_SOURCE_DIR}/components/usc_ui/include/usc/ppa_compat.h")
 endif()

@@ -33,7 +33,7 @@ inline float dialBearing(uint16_t x, uint16_t y) {
 }
 inline constexpr TouchRect SpeedTracks[2]{{100, 207, 280, 40}, {100, 302, 280, 40}};
 inline constexpr TouchRect SpeedBack{160, 374, 160, 46};
-enum class TouchAction { None, Mode, Target, Confirm, SpeedOpen, SpeedClose, SpeedValue, Stop, Axis, Settings,
+enum class TouchAction { None, Mode, NextDevice, Target, Confirm, SpeedOpen, SpeedClose, SpeedValue, Stop, Axis, Settings,
   MenuOpen, MenuBack, MenuConnections, MenuPrevious, MenuNext, MenuDim, MenuBrighten, MenuAp };
 inline constexpr std::array<TouchAction,7> MenuActions{{TouchAction::MenuBack,TouchAction::MenuConnections,
     TouchAction::MenuPrevious,TouchAction::MenuNext,TouchAction::MenuDim,TouchAction::MenuBrighten,TouchAction::MenuAp}};
@@ -64,7 +64,13 @@ struct TouchLayout {
   uint32_t menuEpoch=0;
   std::array<TouchRect,7> menuButtons{};
   uint32_t actionEpoch=0;
-  TouchRect stopArea{};
+  TouchRect stopArea{}, selector{};
+  uint64_t selectorEpoch=0;
+  bool modeTriangle=false;
+  bool modeHit(uint16_t x,uint16_t y) const {
+    if(!mode.contains(x,y))return false;
+    return !modeTriangle || uint32_t(x-mode.x)*(mode.height-1)<=uint32_t(y-mode.y)*(mode.width-1);
+  }
   TouchRect mode=ModeButton, name=HudNameButton, peers=HudList, rows[3]{}, axis{}, settings{}, stop{};
   TouchRect speedTracks[2]{SpeedTracks[0],SpeedTracks[1]}, speedBack=SpeedBack;
   int centerX=DialCenter, centerY=DialCenter, innerRadius=DialTouchInner, outerRadius=DialTouchOuter;
@@ -73,7 +79,7 @@ struct TouchLayout {
   int swipeDeadzone=12, swipeFull=100, targetSwipeDeadzone=0;
   bool menuTargetHit(uint16_t x,uint16_t y) const {
     if(target.contains(x,y))return true;
-    if(!menuTarget.contains(x,y) || current.contains(x,y) || mode.contains(x,y) ||
+    if(!menuTarget.contains(x,y) || current.contains(x,y) || modeHit(x,y) || selector.contains(x,y) ||
         nameHit(x,y) || axis.contains(x,y) || settings.contains(x,y) || stop.contains(x,y))return false;
     for(const auto &arrow:arrows)if(arrow.contains(x,y))return false;
     return true;
@@ -93,7 +99,7 @@ struct TouchLayout {
         180.f/3.14159265358979323846f)+360)%360);
   }
   bool dialHit(uint16_t x,uint16_t y) const {
-    if(menuOpen || speedScreen || current.contains(x,y) || target.contains(x,y) || (menuAccess && menuTargetHit(x,y)) || mode.contains(x,y) ||
+    if(menuOpen || speedScreen || current.contains(x,y) || target.contains(x,y) || (menuAccess && menuTargetHit(x,y)) || modeHit(x,y) || selector.contains(x,y) ||
         nameHit(x,y) || axis.contains(x,y) || settings.contains(x,y) || stop.contains(x,y))return false;
     for(const auto &arrow:arrows)if(arrow.contains(x,y))return false;
     return dialContains(x,y);
@@ -108,7 +114,7 @@ struct TouchEvent {
   unsigned axis = 0, percent = 5;
 };
 class TouchGesture {
-  enum class Role { None, Mode, Ring, Target, Swipe, Arrow, Speed, Back, Stop, Axis, Settings, Menu } role_ = Role::None;
+  enum class Role { None, Mode, Selector, Ring, Target, Swipe, Arrow, Speed, Back, Stop, Axis, Settings, Menu } role_ = Role::None;
   unsigned menuButton_=0;
   bool holdCancelled_=false;
   bool down_ = false, cancelled_ = false, blocked_ = false;
@@ -153,7 +159,7 @@ public:
     }
     if (blocked_) {
       down_ = down;
-      if (!down && (layout.enabled || layout.menuAccess)) {
+      if (!down && (layout.enabled || layout.menuAccess || layout.selector.width)) {
         blocked_ = false;role_=Role::None;
       }
       return e;
@@ -175,7 +181,9 @@ public:
       holdCancelled_=false;
       ringBearing_ = -1;
       role_ = Role::None;
-      if(layout.menuOpen) {
+      if(!layout.menuOpen && !layout.speedScreen && layout.selector.contains(x,y)) {
+        role_=Role::Selector;
+      } else if(layout.menuOpen) {
         if(layout.menuAccess)for(unsigned i=0;i<MenuActions.size();++i)
           if(layout.menuButtons[i].contains(x,y)){role_=Role::Menu;menuButton_=i;break;}
       } else if (!layout.speedScreen && layout.menuAccess &&
@@ -189,7 +197,7 @@ public:
           if (layout.speedBack.contains(x, y)) role_ = Role::Back;
           for (unsigned i = 0; i < (layout.dualAxis ? 2u : 1u); ++i)
             if (layout.speedEnabled[i] && layout.speedTracks[i].contains(x, y)) { role_ = Role::Speed; arrow_ = i; }
-        } else if (layout.mode.contains(x, y)) {
+        } else if (layout.modeHit(x, y)) {
           role_ = Role::Mode;
           e.action = TouchAction::Mode;
         } else {
@@ -243,6 +251,10 @@ public:
     } else if(!down && down_ && role_==Role::Menu && layout.menuOpen && layout.menuAccess &&
         captured_.menuEpoch==layout.menuEpoch && captured_.menuButtons[menuButton_].contains(x,y) && !cancelled_) {
       e.action=MenuActions[menuButton_];
+    } else if (!down && down_ && role_==Role::Selector && !cancelled_ &&
+        captured_.selectorEpoch==layout.selectorEpoch && layout.selector.contains(x,y) &&
+        captured_.selector.contains(x,y)) {
+      e.action=TouchAction::NextDevice;
     } else if (down && role_ == Role::Speed && layout.enabled && layout.speedScreen) {
       e.action = TouchAction::SpeedValue; e.axis = arrow_;
       const auto &track=layout.speedTracks[arrow_];
@@ -300,7 +312,7 @@ public:
         e.action = TouchAction::SpeedOpen; tap_ = false;
       } else { tap_ = true; tapAt_ = now; tapX_ = x; tapY_ = y; }
     } else if (cancelled_ || !layout.enabled || (down && role_ != Role::Swipe)) tap_ = false;
-    if (!layout.enabled && !(layout.menuAccess && (role_==Role::Target || role_==Role::Menu || currentHold))) {
+    if (!layout.enabled && role_!=Role::Selector && !(layout.menuAccess && (role_==Role::Target || role_==Role::Menu || currentHold))) {
       role_ = Role::None;
       blocked_ = true;
     }

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "usc/pixel_buffer.hpp"
+#include <span>
 #include "usc/application.hpp"
 #include "usc/setup_services.hpp"
 #include "panel_ui.hpp"
@@ -33,10 +35,14 @@ class Screen {
     unsigned page_ = 0;
     Viewport viewport_;
     GestureRouter router_;
-    std::vector<uint16_t> pixels_, scratch_, generic_;
+    PixelBuffer pixels_, scratch_, generic_;
     std::vector<unsigned> columns_;
+    uint32_t rotatorGeneration_ = 0, frameRevision_ = 0;
+    bool forceComposite_ = true, frameChanged_ = false;
+    Point composedOffset_;
+    unsigned composedPage_ = UINT32_MAX;
     lv_display_t *rotatorDisplay_ = nullptr, *genericDisplay_ = nullptr;
-    std::vector<uint16_t> footerPixels_;
+    PixelBuffer footerPixels_;
     lv_display_t *footerDisplay_ = nullptr;
     lv_obj_t *addresses_ = nullptr, *memory_ = nullptr, *errors_ = nullptr,
              *settings_ = nullptr, *previousPage_ = nullptr, *nextPage_ = nullptr;
@@ -47,6 +53,12 @@ class Screen {
         bool elevation = false, speed = false;
         unsigned matrixPage = 0;
         uint64_t epoch = 0;
+        std::string selectedDevice;
+        Snapshot painted;
+        std::vector<uint16_t> raster;
+        bool paintedElevation = false, paintedSpeed = false;
+        unsigned paintedMatrixPage = 0;
+        uint32_t panelGeneration = 0;
     };
     std::map<std::string, State> states_;
     uint32_t contact_ = 0;
@@ -57,6 +69,8 @@ class Screen {
     std::string active_, pressedButton_;
     uint64_t capturedEpoch_ = 0;
     void event(const GestureEvent &, Millis);
+    Widget boundWidget(const Widget &) const;
+    void nextRotator(const Widget &, Millis);
     Reply command(const Widget &, Op, Millis, double a = 0, double b = 0, int index = 0,
                   int input = 0, uint32_t gesture = 0);
     void renderWidget(const Widget &, const Snapshot &);
@@ -101,5 +115,6 @@ class Screen {
     unsigned height() const {
         return height_;
     }
+    uint32_t frameRevision() const { return frameRevision_; }
 };
 } // namespace usc

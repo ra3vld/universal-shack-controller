@@ -7,9 +7,28 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#ifdef ESP_PLATFORM
+// LVGL's fixed default pool cannot hold the dashboard and setup screens together.
+// LV_USE_STDLIB_MALLOC is derived from a Kconfig choice, not a settable option.
+static_assert(LV_USE_STDLIB_MALLOC == LV_STDLIB_CLIB,
+              "Select CONFIG_LV_USE_CLIB_MALLOC=y and reconfigure the ESP-IDF build");
+#endif
 LV_FONT_DECLARE(crowpanel_font_22)
 LV_FONT_DECLARE(crowpanel_font_28)
+LV_FONT_DECLARE(panel_font_14)
 LV_FONT_DECLARE(panel_font_18)
+LV_FONT_DECLARE(panel_font_28)
+LV_FONT_DECLARE(usc_setup_font_36)
+LV_FONT_DECLARE(usc_widget_font_40)
+LV_FONT_DECLARE(usc_widget_font_48)
+LV_FONT_DECLARE(usc_widget_font_56)
+LV_FONT_DECLARE(usc_widget_font_64)
+LV_FONT_DECLARE(usc_widget_font_72)
+LV_FONT_DECLARE(usc_widget_font_80)
+LV_FONT_DECLARE(usc_widget_font_96)
+LV_FONT_DECLARE(usc_widget_font_112)
+LV_FONT_DECLARE(usc_widget_font_144)
+LV_FONT_DECLARE(usc_widget_font_192)
 namespace usc {
 namespace {
 unsigned firstWidgetPage(const Layout &layout) {
@@ -42,13 +61,39 @@ lv_obj_t *label(lv_obj_t *parent, int x, int y, int width, const std::string &te
     lv_obj_set_style_text_font(o, size >= 28 ? &text28 : size >= 20 ? &text22 : &text14, 0);
     return o;
 }
-lv_display_t *display(std::vector<uint16_t> &buffer, unsigned width = 480, unsigned height = 480) {
+void fittedButtonText(lv_obj_t *button, const WidgetButton &b, bool wrap) {
+    auto *o = label(button, 0, 0, b.rect.w - 8, b.text);
+    const int width = std::max(1, int(b.rect.w) - 8), height = std::max(1, int(b.rect.h) - 8);
+    // Measure the actual glyphs, including Cyrillic, before selecting the largest face.
+    // Выбираем максимальный шрифт по реальным размерам текста, включая кириллицу.
+    for (auto *font : {&usc_widget_font_192, &usc_widget_font_144, &usc_widget_font_112, &usc_widget_font_96, &usc_widget_font_80,
+                      &usc_widget_font_72, &usc_widget_font_64, &usc_widget_font_56,
+                      &usc_widget_font_48, &usc_widget_font_40, &usc_setup_font_36,
+                      &panel_font_28, &crowpanel_font_22, &panel_font_18, &panel_font_14, &ldg_font_10}) {
+        if ((font == &usc_widget_font_192 || font == &usc_widget_font_144) &&
+            b.text.find_first_not_of("0123456789") != std::string::npos) continue;
+        lv_point_t size;
+        lv_text_get_size(&size, b.text.c_str(), font, 0, 0,
+                         wrap ? width : LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        lv_obj_set_style_text_font(o, font, 0);
+        if (size.x <= width && size.y <= height) break;
+    }
+    lv_obj_set_width(o, width);
+    lv_obj_set_style_text_align(o, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_update_layout(o);
+    lv_obj_center(o);
+}
+lv_display_t *display(std::span<uint16_t> buffer, uint32_t *generation = nullptr,
+                      unsigned width = 480, unsigned height = 480) {
     auto *d = lv_display_create(width, height);
     lv_display_set_color_format(d, LV_COLOR_FORMAT_RGB565);
     lv_display_set_buffers(d, buffer.data(), nullptr, buffer.size() * 2,
-                           LV_DISPLAY_RENDER_MODE_FULL);
-    lv_display_set_flush_cb(
-        d, [](lv_display_t *d, const lv_area_t *, uint8_t *) { lv_display_flush_ready(d); });
+                           LV_DISPLAY_RENDER_MODE_DIRECT);
+    lv_display_set_user_data(d, generation);
+    lv_display_set_flush_cb(d, [](lv_display_t *d, const lv_area_t *, uint8_t *) {
+        if (auto *generation = static_cast<uint32_t *>(lv_display_get_user_data(d))) ++*generation;
+        lv_display_flush_ready(d);
+    });
     return d;
 }
 } // namespace
@@ -60,12 +105,12 @@ std::vector<WidgetButton> widgetButtons(const Widget &w, const Snapshot &s, unsi
                  w.index,
                  0}};
     if (w.type == "tuner.full")
-        return {{{314, 48, 152, 40}, "MEM TUNE", Op::TuneMemory},
-                {{314, 96, 152, 40}, "FULL TUNE", Op::TuneFull},
-                {{314, 144, 72, 54}, "ANT 1", Op::Antenna, 0},
-                {{394, 144, 72, 54}, "ANT 2", Op::Antenna, 1},
-                {{314, 206, 152, 36}, "BYPASS", Op::Bypass},
-                {{314, 250, 152, 36},
+        return {{{154, 48, 152, 40}, "MEM TUNE", Op::TuneMemory},
+                {{154, 96, 152, 40}, "FULL TUNE", Op::TuneFull},
+                {{154, 144, 72, 54}, "ANT 1", Op::Antenna, 0},
+                {{234, 144, 72, 54}, "ANT 2", Op::Antenna, 1},
+                {{154, 206, 152, 36}, "BYPASS", Op::Bypass},
+                {{154, 250, 152, 36},
                  s.mode,
                  Op::Mode,
                  s.mode == "auto"         ? 2
@@ -87,7 +132,7 @@ std::vector<WidgetButton> widgetButtons(const Widget &w, const Snapshot &s, unsi
         unsigned firstPort = (matrixPage % groups) * 8;
         unsigned inputs = std::min(compact ? 1u : 4u, s.capabilities.inputs - firstInput),
                  ports = std::min(8u, s.capabilities.ports - firstPort);
-        double width = compact ? 320 : 480, height = compact ? 160 : 320;
+        double width = compact ? 320 : 480, height = compact ? 152 : 304;
         if (pages > 1) {
             out.push_back({{width - 142, 25, 64, 27}, "<", Op::Stop, 0, 0, -1});
             out.push_back({{width - 74, 25, 62, 27}, ">", Op::Stop, 0, 0, 1});
@@ -99,8 +144,7 @@ std::vector<WidgetButton> widgetButtons(const Widget &w, const Snapshot &s, unsi
                 double bw = (width - 24) / (ports + 1), bh = (height - 65) / inputs;
                 unsigned actual = input + firstInput;
                 bool off = port == ports;
-                std::string title = std::to_string(actual + 1) + ":" +
-                                    (off ? "OFF" : std::to_string(port + firstPort + 1));
+                std::string title = off ? "GND" : std::to_string(port + firstPort + 1);
                 out.push_back({{12 + port * bw, 55 + input * bh, bw - 4, bh - 8},
                                title,
                                off ? Op::Disconnect : Op::Route,
@@ -118,11 +162,12 @@ Screen::Screen(Application &app, unsigned width, unsigned height)
         lv_init();
         initialized = true;
     }
-    rotatorDisplay_ = display(scratch_);
+    const auto &rotator = *widgetSpec("rotator.full");
+    rotatorDisplay_ = display(scratch_, &rotatorGeneration_, rotator.logicalWidth, rotator.logicalHeight);
     lv_display_set_default(rotatorDisplay_);
     panel_.create(false);
     genericDisplay_ = display(generic_);
-    footerDisplay_ = display(footerPixels_, 800, 24);
+    footerDisplay_ = display(footerPixels_, nullptr, 800, 24);
     lv_display_set_default(footerDisplay_);
     auto *root = lv_screen_active();
     lv_obj_remove_style_all(root);
@@ -203,6 +248,28 @@ Screen::~Screen() {
     lv_display_delete(genericDisplay_);
     lv_display_delete(rotatorDisplay_);
     lv_display_delete(footerDisplay_);
+}
+Widget Screen::boundWidget(const Widget &configured) const {
+    auto w=configured;
+    auto i=states_.find(w.id);
+    if(w.type=="rotator.full" && i!=states_.end() && !i->second.selectedDevice.empty())
+        w.device=i->second.selectedDevice;
+    return w;
+}
+void Screen::nextRotator(const Widget &w, Millis now) {
+    auto snapshots=app_.runtime().snapshots(now);
+    std::vector<std::string> ids;
+    for(const auto &s:snapshots)if(s.kind==Kind::Rotator)ids.push_back(s.id);
+    if(ids.size()<2)return;
+    auto current=std::find(ids.begin(),ids.end(),w.device);
+    const auto next=current==ids.end() || ++current==ids.end()?ids.front():*current;
+    auto &state=states_[w.id];
+    // Selection is local to this widget and changes only after a completed tap.
+    // Выбор локален для виджета и меняется только после завершённого нажатия.
+    state.selectedDevice=next;
+    state.elevation=false;state.speed=false;
+    state.gesture={};state.geometry={};state.geometry.enabled=false;
+    active_.clear();forceComposite_=true;
 }
 Reply Screen::command(const Widget &w, Op op, Millis now, double a, double b, int index, int input,
                       uint32_t gesture) {
@@ -299,7 +366,7 @@ void Screen::event(const GestureEvent &event, Millis now) {
                            [&](const Widget &w) { return w.id == event.widget; });
     if (it == viewport_.page().widgets.end())
         return;
-    const auto &w = *it;
+    const auto w = boundWidget(*it);
     auto *device = app_.runtime().find(w.device);
     if (!device)
         return;
@@ -310,8 +377,7 @@ void Screen::event(const GestureEvent &event, Millis now) {
         pressedButton_.clear();
     }
     auto &state = states_[w.id];
-    if (event.type == E::Cancel || s.epoch != capturedEpoch_ ||
-        ((w.type.starts_with("rotator")) && (!s.connected || s.ageMs > 1000))) {
+    if (event.type == E::Cancel || s.epoch != capturedEpoch_) {
         if (state.gesture.manualActive())
             command(w, Op::Release, now, 0, 0, 0, 0, event.gesture);
         state.gesture.cancel();
@@ -319,13 +385,24 @@ void Screen::event(const GestureEvent &event, Millis now) {
     }
     if (w.type == "rotator.full" || w.type == "rotator.compact") {
         bool down = event.type == E::Begin || event.type == E::Move;
+        auto geometry=state.geometry;
+        if(!s.connected || s.ageMs>=1000) {
+            geometry.enabled=false;
+            if(state.gesture.manualActive()) {
+                command(w,Op::Release,now,0,0,0,0,event.gesture);
+                state.gesture.cancel();return;
+            }
+        }
         auto e = state.gesture.sample(down, uint16_t(std::clamp(event.local.x, 0., 479.)),
-                                      uint16_t(std::clamp(event.local.y, 0., 479.)), state.geometry,
+                                      uint16_t(std::clamp(event.local.y, 0., 479.)), geometry,
                                       now);
         if (e.manual)
             command(w, e.release ? Op::Release : Op::Jog, now, e.az, e.el, 0, 0, event.gesture);
         using A = forkrot::panel::TouchAction;
         switch (e.action) {
+        case A::NextDevice:
+            if(event.type==E::Tap)nextRotator(w,now);
+            break;
         case A::Stop:
             command(w, Op::Stop, now);
             break;
@@ -378,16 +455,71 @@ void Screen::event(const GestureEvent &event, Millis now) {
         }
     }
 }
+namespace {
+bool sameValue(double a, double b) {
+    return a == b || (!std::isfinite(a) && !std::isfinite(b));
+}
+// Only presentation fields are cached; input validation still uses live runtime state.
+// Кэшируются только поля изображения; проверки ввода используют текущее состояние.
+bool sameVisual(const Snapshot &a, const Snapshot &b) {
+    return a.id == b.id && a.label == b.label && a.epoch == b.epoch &&
+           a.connected == b.connected && (a.ageMs < 1000) == (b.ageMs < 1000) &&
+           a.busy == b.busy && a.simulated == b.simulated && a.mode == b.mode &&
+           a.fault == b.fault && a.antenna == b.antenna && a.routes == b.routes &&
+           a.capabilities.az == b.capabilities.az && a.capabilities.el == b.capabilities.el &&
+           a.capabilities.variableSpeed == b.capabilities.variableSpeed &&
+           a.capabilities.memoryTune == b.capabilities.memoryTune &&
+           a.capabilities.fullTune == b.capabilities.fullTune &&
+           a.capabilities.bypass == b.capabilities.bypass &&
+           a.capabilities.ports == b.capabilities.ports && a.capabilities.inputs == b.capabilities.inputs &&
+           sameValue(a.az, b.az) && sameValue(a.el, b.el) &&
+           sameValue(a.targetAz, b.targetAz) && sameValue(a.targetEl, b.targetEl) &&
+           sameValue(a.speedAz, b.speedAz) && sameValue(a.speedEl, b.speedEl) &&
+           sameValue(a.minimumAz, b.minimumAz) && sameValue(a.maximumAz, b.maximumAz) &&
+           sameValue(a.minimumEl, b.minimumEl) && sameValue(a.maximumEl, b.maximumEl) &&
+           sameValue(a.forward, b.forward) && sameValue(a.reflected, b.reflected) && sameValue(a.swr, b.swr);
+}
+} // namespace
+// Compare only values drawn by generic widgets; live command state stays untouched.
+// Сравниваются только отображаемые значения; состояние команд не меняется.
+Snapshot widgetVisual(const Widget &w, const Snapshot &s) {
+    auto v = s;
+    if (w.type == "button" || w.type == "status" || w.type == "value") {
+        v.az = v.el = v.targetAz = v.targetEl = v.speedAz = v.speedEl = NAN;
+        v.minimumAz = v.maximumAz = v.minimumEl = v.maximumEl = NAN;
+        v.forward = v.reflected = v.swr = NAN;
+        if (w.type == "value") {
+            if (w.parameter == "az") v.az = s.az;
+            else if (w.parameter == "el") v.el = s.el;
+            else if (w.parameter == "forward") v.forward = s.forward;
+            else if (w.parameter == "reflected") v.reflected = s.reflected;
+            else if (w.parameter == "swr") v.swr = s.swr;
+        }
+    }
+    return v;
+}
 void Screen::renderWidget(const Widget &w, const Snapshot &s) {
     const auto &spec = *widgetSpec(w.type);
     const uint16_t *source = generic_.data();
     auto &state = states_[w.id];
+    const auto visual = widgetVisual(w, s);
+    if (w.type != "rotator.full" && !state.raster.empty() && sameVisual(state.painted, visual) &&
+        state.paintedElevation == state.elevation && state.paintedSpeed == state.speed &&
+        state.paintedMatrixPage == state.matrixPage) {
+        if (!forceComposite_) return;
+        blitFrame(state.raster, spec.logicalWidth, spec.logicalHeight, spec.logicalWidth,
+                  pixels_, width_, viewport_.contentHeight(), viewport_.transform(w), columns_);
+        frameChanged_ = true;
+        return;
+    }
     if (w.type == "rotator.full") {
         lv_display_set_default(rotatorDisplay_);
         forkrot::PanelView v;
         v.visible = forkrot::DisplayName | forkrot::DisplayControllerAddress | forkrot::DisplayAxis;
         v.connectionIndicators = false;
         v.bottomModeButton = true;
+        v.deviceSelector = true;
+        snprintf(v.hudName,sizeof v.hudName,"%s",s.label.c_str());
         v.dualAxis = s.capabilities.el;
         v.enabled = s.connected && s.ageMs < 1000;
         v.elevation = state.elevation;
@@ -400,6 +532,12 @@ void Screen::renderWidget(const Widget &w, const Snapshot &s) {
         v.secondaryTarget = state.elevation ? s.targetAz : s.targetEl;
         v.targetValid = std::isfinite(v.target);
         v.secondaryTargetValid = std::isfinite(v.secondaryTarget);
+        // Validity flags carry unknown values; finite placeholders keep view equality stable.
+        // Неизвестность задаётся флагами, конечные числа сохраняют стабильное сравнение вида.
+        if (!v.feedback) v.current = 0;
+        if (!v.secondaryFeedback) v.secondaryCurrent = 0;
+        if (!v.targetValid) v.target = 0;
+        if (!v.secondaryTargetValid) v.secondaryTarget = 0;
         v.moving = v.movingNow = s.busy;
         v.autoMode = s.mode != "manual";
         v.minimum = state.elevation ? s.minimumEl : s.minimumAz;
@@ -413,29 +551,38 @@ void Screen::renderWidget(const Widget &w, const Snapshot &s) {
             v.sourceId = v.sourceId * 31 + uint8_t(c);
         v.uncalibrated = !v.feedback;
         v.secondaryUncalibrated = !v.secondaryFeedback;
-        snprintf(v.status, sizeof v.status, "%s%s", s.simulated ? "SIM · " : "", s.label.c_str());
+        snprintf(v.status, sizeof v.status, "%s", s.simulated ? "SIM" : "");
         panel_.update(v);
         lv_refr_now(rotatorDisplay_);
         state.geometry = panel_.touchLayout();
         source = scratch_.data();
     } else {
         lv_display_set_default(genericDisplay_);
+        // The PPA fill backend requires a contiguous image stride.
+        // Для заливки PPA шаг строк должен совпадать с шириной изображения.
+        lv_display_set_resolution(genericDisplay_, spec.logicalWidth, spec.logicalHeight);
+        lv_display_set_buffers_with_stride(genericDisplay_, generic_.data(), nullptr,
+            generic_.size() * 2, unsigned(spec.logicalWidth) * 2, LV_DISPLAY_RENDER_MODE_DIRECT);
         auto *root = lv_screen_active();
         lv_obj_clean(root);
         lv_obj_remove_style_all(root);
         lv_obj_set_style_bg_color(root, lv_color_hex(0x0c1523), 0);
         lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
-        label(root, 12, 5, int(spec.logicalWidth) - 24, s.label + (s.simulated ? " · SIM" : ""));
+        auto *heading = label(root, 12, 5, int(spec.logicalWidth) - 24,
+                              s.label + (s.simulated ? " · SIM" : "") +
+                              (!s.connected && w.type != "tuner.full" ? " · Offline" : ""),
+                              20, s.connected ? 0xe4edf6 : 0xee8899);
+        lv_label_set_long_mode(heading, LV_LABEL_LONG_DOT);
         if (w.type == "rotator.compact") {
             label(root, 12, 40, 296, "AZ " + number(s.az, "°") + "   EL " + number(s.el, "°"), 28);
             label(root, 12, 100, 296, "←   AZ / EL   →    STOP");
             state.geometry = {};
             state.geometry.width = 320;
-            state.geometry.height = 160;
+            state.geometry.height = spec.logicalHeight;
             state.geometry.current = {12, 30, 296, 65};
-            state.geometry.stop = {225, 100, 90, 55};
-            state.geometry.arrows[0] = {12, 100, 60, 55};
-            state.geometry.arrows[1] = {150, 100, 60, 55};
+            state.geometry.stop = {225, 100, 90, 48};
+            state.geometry.arrows[0] = {12, 100, 60, 48};
+            state.geometry.arrows[1] = {150, 100, 60, 48};
             state.geometry.dualAxis = s.capabilities.el;
             state.geometry.enabled = s.connected;
             state.geometry.mode = {};
@@ -443,18 +590,18 @@ void Screen::renderWidget(const Widget &w, const Snapshot &s) {
             state.geometry.innerRadius = 10000;
             state.geometry.outerRadius = 10001;
         } else if (w.type == "tuner.full") {
-            label(root, 14, 53, 70, "SWR", 14);
-            label(root, 90, 43, 200, number(s.swr), 32);
-            label(root, 14, 105, 278, "FWD", 14);
-            label(root, 14, 117, 278, number(s.forward, " W"), 32);
-            label(root, 14, 184, 278, "REF", 14);
-            label(root, 14, 196, 278, number(s.reflected, " W"), 32);
+            label(root, 14, 53, 40, "SWR", 14);
+            label(root, 58, 43, 90, number(s.swr), 32);
             for (unsigned i = 0; i < 2; ++i) {
+                const int x = 8 + int(i) * 70;
+                auto *caption = label(root, x, 84, 70, i ? "REF" : "FWD", 14);
+                lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_CENTER, 0);
                 auto *bar = lv_bar_create(root);
                 lv_obj_remove_style_all(bar);
                 lv_bar_set_range(bar, 0, 1000);
-                lv_obj_set_pos(bar, 14, i ? 238 : 159);
-                lv_obj_set_size(bar, 278, 12);
+                lv_bar_set_orientation(bar, LV_BAR_ORIENTATION_VERTICAL);
+                lv_obj_set_pos(bar, x + 23, 106);
+                lv_obj_set_size(bar, 24, 144);
                 lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
                 lv_obj_set_style_bg_color(bar, lv_color_hex(0x182839), 0);
                 lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_INDICATOR);
@@ -463,9 +610,20 @@ void Screen::renderWidget(const Widget &w, const Snapshot &s) {
                 lv_bar_set_value(
                     bar, int(ldg::meterFraction(i ? s.reflected : s.forward, 1000, false) * 1000),
                     LV_ANIM_OFF);
+                const auto power = i ? s.reflected : s.forward;
+                // The small meter face has no em dash glyph. / В мелком шрифте шкал нет длинного тире.
+                auto reading = std::isfinite(power) ? number(power, " W") : "-- W";
+                if (auto decimal = reading.find(".0 W"); decimal != std::string::npos)
+                    reading.erase(decimal, 2);
+                auto *value = label(root, x, 257, 70, reading, 14);
+                lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_CENTER, 0);
             }
-            label(root, 14, 271, 278, "1000 W / " + s.mode, 14);
-            label(root, 14, 301, 450, s.busy ? "Busy" : s.fault.empty() ? s.label : s.fault, 14);
+            auto *range = label(root, 8, 281, 140, "0-1000 W", 14);
+            lv_obj_set_style_text_align(range, LV_TEXT_ALIGN_CENTER, 0);
+            auto *status = label(root, 154, 288, 152,
+                  !s.connected ? "Offline" : s.busy ? "Busy" : s.fault.empty() ? s.label : s.fault,
+                  14, !s.connected || !s.fault.empty() ? 0xee8899 : 0xe4edf6);
+            lv_label_set_long_mode(status, LV_LABEL_LONG_DOT);
         } else if (w.type == "tuner.compact") {
             label(root, 12, 40, 296, "SWR " + number(s.swr) + "   " + number(s.forward, " W"), 28);
         } else if (w.type == "value") {
@@ -494,20 +652,39 @@ void Screen::renderWidget(const Widget &w, const Snapshot &s) {
                                       0);
             lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
             lv_obj_set_style_radius(button, 8, 0);
-            label(button, 6, 8, b.rect.w - 12, b.text,
-                  w.type == "tuner.full" || w.type.starts_with("matrix") ? 14 : 20);
+            if (w.type.starts_with("matrix") || w.type == "button")
+                fittedButtonText(button, b, w.type == "button");
+            else
+                label(button, 6, 8, b.rect.w - 12, b.text, w.type == "tuner.full" ? 14 : 20);
         }
-        if (!s.connected)
-            label(root, 12, int(spec.logicalHeight) - 30, spec.logicalWidth - 24, "Offline", 20,
-                  0xee8899);
         lv_refr_now(genericDisplay_);
     }
     auto t = viewport_.transform(w);
-    blitFrame({source, 480 * 480}, spec.logicalWidth, spec.logicalHeight, 480,
-              pixels_, width_, height_, t, columns_);
+    // The original panel has smoothing/animations.
+    // Исходная панель содержит сглаживание и анимации.
+    if (w.type == "rotator.full") {
+        if (!forceComposite_ && state.panelGeneration == rotatorGeneration_) return;
+        blitFrame({source, 480 * 480}, spec.logicalWidth, spec.logicalHeight, 480,
+                  pixels_, width_, viewport_.contentHeight(), t, columns_);
+        state.panelGeneration = rotatorGeneration_;
+        frameChanged_ = true;
+        return;
+    }
+    state.raster.resize(spec.logicalWidth * spec.logicalHeight);
+    for (unsigned y = 0; y < spec.logicalHeight; ++y)
+        std::copy_n(source + y * unsigned(spec.logicalWidth), spec.logicalWidth,
+                    state.raster.data() + y * unsigned(spec.logicalWidth));
+    state.painted = visual;
+    state.paintedElevation = state.elevation;
+    state.paintedSpeed = state.speed;
+    state.paintedMatrixPage = state.matrixPage;
+    blitFrame(state.raster, spec.logicalWidth, spec.logicalHeight, spec.logicalWidth,
+              pixels_, width_, viewport_.contentHeight(), t, columns_);
+    frameChanged_ = true;
 }
 void Screen::render(Millis now) {
     if (app_.config().layout.revision != layout_.revision) {
+        forceComposite_ = true;
         cancel(now);
         layout_ = app_.config().layout;
         states_.clear();
@@ -533,6 +710,7 @@ void Screen::render(Millis now) {
         }
         setup_->render(now);
         if (setup_->visible()) {
+            forceComposite_ = true;
             if (!setup_->inputDown())
                 contactDown_ = false;
             if (width_ == 800 && height_ == 480)
@@ -541,12 +719,14 @@ void Screen::render(Millis now) {
                 for (unsigned x = 0; x < width_; ++x)
                     pixels_[y * width_ + x] =
                         setup_->pixels()[(y * 480 / height_) * 800 + x * 800 / width_];
+            ++frameRevision_;
             return;
         }
     }
     if (wifi_) {
         wifi_->render(now);
         if (wifi_->visible()) {
+            forceComposite_ = true;
             if (!wifi_->inputDown())
                 contactDown_ = false;
             if (width_ == 800 && height_ == 480)
@@ -555,18 +735,27 @@ void Screen::render(Millis now) {
                 for (unsigned x = 0; x < width_; ++x)
                     pixels_[y * width_ + x] =
                         wifi_->pixels()[(y * 480 / height_) * 800 + x * 800 / width_];
+            ++frameRevision_;
             return;
         }
     }
-    std::fill(pixels_.begin(), pixels_.end(), uint16_t(0x0842));
+    auto offset = viewport_.offset();
+    forceComposite_ |= composedPage_ != page_ || composedOffset_.x != offset.x || composedOffset_.y != offset.y;
+    frameChanged_ = forceComposite_;
+    if (forceComposite_) std::fill(pixels_.begin(), pixels_.end(), uint16_t(0x0842));
     for (const auto &w : viewport_.page().widgets)
         if (viewport_.visible(w)) {
-            auto *d = app_.runtime().find(w.device);
+            auto selected=boundWidget(w);
+            auto *d = app_.runtime().find(selected.device);
             if (d)
-                renderWidget(w, d->snapshot(now));
+                renderWidget(selected, d->snapshot(now));
         }
     if (viewport_.page().widgets.empty()) {
+        frameChanged_ = true;
         lv_display_set_default(genericDisplay_);
+        lv_display_set_resolution(genericDisplay_, 480, 480);
+        lv_display_set_buffers_with_stride(genericDisplay_, generic_.data(), nullptr,
+            generic_.size() * 2, 480 * 2, LV_DISPLAY_RENDER_MODE_DIRECT);
         auto *root = lv_screen_active();
         lv_obj_clean(root);
         lv_obj_remove_style_all(root);
@@ -581,6 +770,10 @@ void Screen::render(Millis now) {
                 pixels_[y * width_ + x + left] = generic_[y * 480 + x];
     }
     renderFooter(now);
+    composedOffset_ = offset;
+    composedPage_ = page_;
+    forceComposite_ = false;
+    if (frameChanged_) ++frameRevision_;
 }
 void Screen::renderFooter(Millis now) {
     const bool ru = wifi_ ? wifi_->russian()
@@ -640,6 +833,7 @@ void Screen::renderFooter(Millis now) {
         for (unsigned x = 0; x < width_; ++x) {
             auto &pixel = pixels_[(height_ - rows + y) * width_ + x];
             auto next = footerPixels_[y * 800 + x * 800 / width_];
+            frameChanged_ |= pixel != next;
             pixel = next;
         }
 }

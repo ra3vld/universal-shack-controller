@@ -361,6 +361,7 @@ bool Factory::prepare(const Configuration &c, std::string &error) {
             return false;
         }
     }
+    setupNetworkConfiguration(c);
     return true;
 }
 std::unique_ptr<Device> Factory::create(JsonVariantConst d, uint64_t epoch, std::string &error) {

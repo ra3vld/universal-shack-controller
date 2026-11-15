@@ -12,15 +12,29 @@ HTTP JSON uses `/api/v1`. Every POST requires `X-USC-Request: 1`. When configure
 | GET `/catalog` | Widget types, dimensions, device kinds |
 | POST `/command` | Device command; result and request ID |
 | POST `/operation` | `{device,request}`; latest retained command result |
+| POST `/config/preview-remove-device` | `{expectedRevision,device,config?}`; redacted draft with device and dependent bindings removed; does not apply changes |
 | POST `/config/stage` | `{expectedRevision,config}`; validated trial configuration |
 | POST `/config/confirm` | `{revision}`; persist the current trial |
 | POST `/config/rollback` | `{}`; restore saved configuration |
 | GET `/screen` | 800×480 little-endian RGB565 framebuffer |
+| GET `/frame` | Latest lossless USF1 frame; `?base=<sequence>` enables keyframes/deltas |
+| GET `/frame/stream` | Board: continuous USF1 packets with uint32 little-endian lengths |
+| GET `/performance` | Board: frame count, controller time, render/presentation/encoding timings and frame size |
 | POST `/touch` | `{x,y,down,healthy:true}`; web touch source |
 | POST `/page` | `{index}`; selected display page |
 | POST `/restart` | Board only; stop controls and restart |
 | POST `/ota` | Board only; raw application BIN, no multipart envelope |
 | POST `/rotator/<id>/<suffix>` | `{epoch,form:{...}}`; native G5500 runtime API |
+
+The board performance response also reports `networkStackFree`, the minimum remaining network-task stack space in bytes.
+
+`/frame` has a 20-byte header: ASCII `USF1`, uint16 width and height, uint32 sequence and controller sample time in milliseconds, uint8 codec, then three reserved zero bytes. Integers are little-endian. Codec 0 contains raw RGB565 pixels. Codec 1 uses uint16 tokens: the low 15 bits plus one give the pixel count; bit 15 set means repeat the following pixel, otherwise read that many literal pixels. Decoding must produce exactly width × height pixels. Frames are snapshots; keep at most one pending image request per viewer. The board sends images separately from command handling. The web viewer uses the continuous stream when available, otherwise requests up to 30 frames/s, and polls telemetry independently; the display task targets 30 frames/s.
+
+`/frame/stream` returns `application/x-usc-frames`: each packet starts with a uint32 little-endian byte length, followed by that many USF1 bytes. The first packet is a keyframe; subsequent packets follow the same base rules below. Read across arbitrary HTTP/TCP boundaries, reject lengths outside 20–768020 bytes, and discard incomplete packets after disconnect. Reconnect with a new keyframe. The bounded network workers send the newest snapshot and skip obsolete samples when the connection is slow. LCD rendering and command processing run independently. Two workers allow a slow snapshot client alongside one live viewer. At most two image requests are admitted simultaneously; additional clients receive HTTP 503 and should retry with backoff. Frame encoding and sending use priority 2, below the HTTP dispatcher (5), display (4 on the other core) and controls (8). Frame loss is preferred to delaying local rendering or input. Snapshots are captured on demand when an image worker is ready, rather than at the LCD refresh rate. Single-image requests wait for a sample taken after their request. Four preallocated immutable snapshot buffers are reused only after all readers release them; if none is free, capture skips that sample without waiting. The legacy `/screen` response reads a snapshot directly without copying under the application lock.
+
+For live viewing, request `/frame?base=0` for a keyframe and then `/frame?base=<keyframe-sequence>`. Codec 2 adds a uint32 keyframe sequence after the header, followed by the same RLE tokens encoding RGB565 XOR differences from that keyframe. Always apply a delta to the saved keyframe, not to the previous delta. Intermediate frames may be skipped. The server returns a new keyframe when the requested base is unavailable; refresh the saved base on codecs 0/1. While the picture changes, it renews keyframes after one second; unchanged pictures keep their base. A request without `base` returns a self-contained current frame. Validate dimensions, token counts, packet length and the base sequence before displaying.
+
+`/performance` fields: `now` (ms), `frames` (completed presentations), `renderUs`, `renderMaxUs`, `lockWaitMaxUs`, `presentUs`, `encodeUs`, `frameBytes` (current stream packet), `image` (running ELF SHA-256). `imageWaitUs`, `imageSendUs` and `imageCompleteUs` measure the image queue, network send and request completion; `snapshotBuffers` gives the fixed pool size; `captureUs` measures its latest copy, and `skippedSnapshots` counts samples skipped when all buffers are retained by readers. `imageWorkers` reports the bounded sender count and `imageActive` the number serving requests. `imageStage` reports the most recent worker stage: 0 (idle), 1 (encoding), 2 (sending) or 3 (completing). `displayCore`, `imageCore`, `lcdFramebuffers`, `alignedDrawBuffers` and `lvglPpa` describe the active pipeline. Encoding runs in the image worker, outside the display task. Timings are microseconds; maxima cover the current boot. Measure actual frame rate as the difference in `frames` divided by the difference in `now` in seconds.
 
 Read `/state` immediately before a command. Copy its device `epoch` **as a string** and form `expires` from the controller's `now`, not Unix time. The deadline may be at most 2000 ms ahead; uint32 millisecond wrap is supported.
 

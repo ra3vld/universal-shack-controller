@@ -39,10 +39,19 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     await page.locator('#widgetType').selectOption('rotator.full');
     await page.locator('#addWidget').click();
     const secondId = await page.locator('#field .tile.selected').getAttribute('data-id');
+    assert.equal(await page.locator('#widgetCols').inputValue(), '3');
+    assert.equal(await page.locator('#widgetRows').inputValue(), '3');
     await page.locator('#addWidget').click();
     assert.equal(await page.locator('#field .tile').count(), 1);
     assert.equal(await page.locator('#notice').textContent(), 'No free space');
 
+    // Manual resizing remains available after fixed-size automatic placement.
+    // После автоматического размещения фиксированного размера доступно изменение вручную.
+    await page.locator('#widgetCols').fill('4');
+    await page.locator('#widgetCols').dispatchEvent('change');
+    assert.equal(await page.locator('#widgetCols').inputValue(), '4');
+    await page.locator('#widgetCols').fill('3');
+    await page.locator('#widgetCols').dispatchEvent('change');
     await page.locator('#language').selectOption('ru');
     await page.locator('#widgetDevice').selectOption('tuner');
     await page.locator('#widgetType').selectOption('tuner.compact');
@@ -72,9 +81,32 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     ids.push(...requests.map(r => r.request));
     for (const id of ids) assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     assert.equal(new Set(ids).size, ids.length);
+    // Square tuner defaults share the viewport with a 3×3 rotator.
+    // Квадратный тюнер помещается рядом с повороткой 3×3.
+    await page.locator('[data-tab="layout"]').click();
+    await page.locator('#addPage').click();
+    await page.locator('#widgetDevice').selectOption('tuner');
+    await page.locator('#widgetType').selectOption('tuner.full');
+    await page.locator('#addWidget').click();
+    assert.equal(await page.locator('#widgetCols').inputValue(), '2');
+    assert.equal(await page.locator('#widgetRows').inputValue(), '2');
+    await page.locator('#deleteWidget').click();
+    await page.locator('#widgetType').selectOption('value');
+    await page.locator('#addWidget').click();
+    await page.locator('#col').fill('2');
+    await page.locator('#col').dispatchEvent('change');
+    await page.locator('#widgetDevice').selectOption('tuner');
+    await page.locator('#widgetType').selectOption('tuner.full');
+    await page.locator('#addWidget').click();
+    assert.equal(await page.locator('#col').inputValue(), '0');
+    assert.equal(await page.locator('#row').inputValue(), '0');
+    assert.equal(await page.locator('#widgetCols').inputValue(), '2');
+    assert.equal(await page.locator('#widgetRows').inputValue(), '2');
+    assert.deepEqual((await api('config')).layout, saved.layout, 'Draft sizing does not rewrite saved widgets');
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({passed: true, secure, checks: [
       'add widget / добавление виджета', 'add page / добавление страницы',
+      'fixed rotator/tuner defaults / фиксированные размеры поворотки и тюнера', 'compact and manual sizing / компактный и ручной размер',
       'no-space guard / проверка свободного места', 'trial and confirm / применение и сохранение',
       'reload persistence / сохранение после обновления', 'STOP request IDs / идентификаторы команд STOP',
     ]}));

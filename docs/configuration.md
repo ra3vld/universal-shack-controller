@@ -12,11 +12,14 @@ Each page has `viewportCols`, `viewportRows`, `cols`, `rows` and `widgets`. View
 
 | Type | Minimum cells | Canonical graphic |
 |---|---|---|
-| `rotator.full` | 3×3 | 480×480 |
-| `rotator.compact` | 2×1 | 320×160 |
-| `tuner.full`, `matrix.full` | 3×2 | 480×320 |
-| `tuner.compact`, `matrix.compact` | 2×1 | 320×160 |
-| `value`, `button`, `status` | 1×1 | 160×160 |
+| `rotator.full` | 3×3 | 480×456 |
+| `rotator.compact` | 2×1 | 320×152 |
+| `tuner.full` | 2×2 | 320×304 |
+| `matrix.full` | 3×2 | 480×304 |
+| `tuner.compact`, `matrix.compact` | 2×1 | 320×152 |
+| `value`, `button`, `status` | 1×1 | 160×152 |
+
+On the 800×480 display, the bottom status line uses 24 pixels. The default 5×3 viewport therefore has 160×152-pixel cells: default-sized widgets render pixel for pixel, without scaling. Resizing a widget or changing the viewport grid applies the selected scale mode.
 
 Values: `az`, `el`, `forward`, `reflected`, `swr`. Buttons are most useful for `stop`, `preset`, `memory_tune`, `full_tune`, `bypass`, `antenna`, `disconnect`, `reset_fault`. A compact matrix uses `index` to select its input. Matrix arrow buttons page through all inputs/antennas; the highlight shows the confirmed route.
 

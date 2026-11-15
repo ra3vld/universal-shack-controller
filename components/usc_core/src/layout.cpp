@@ -3,16 +3,18 @@
 #include <set>
 namespace usc {
 const std::vector<WidgetSpec> &widgetCatalog() {
+    // Native 160x152 cells in the 800x456 workspace above the 24-pixel footer.
+    // Штатная ячейка 160x152 в области 800x456 над нижней строкой высотой 24 пикселя.
     static const std::vector<WidgetSpec> c = {
-        {"rotator.full", "Rotator", Kind::Rotator, 3, 3, 480, 480, true},
-        {"rotator.compact", "Rotator compact", Kind::Rotator, 2, 1, 320, 160, true},
-        {"tuner.full", "Tuner", Kind::Tuner, 3, 2, 480, 320, false},
-        {"tuner.compact", "Tuner compact", Kind::Tuner, 2, 1, 320, 160, false},
-        {"matrix.full", "Antenna matrix", Kind::Matrix, 3, 2, 480, 320, false},
-        {"matrix.compact", "Antenna selector", Kind::Matrix, 2, 1, 320, 160, false},
-        {"value", "Value", Kind::Rotator, 1, 1, 160, 160, false},
-        {"button", "Button", Kind::Rotator, 1, 1, 160, 160, false},
-        {"status", "Status", Kind::Rotator, 1, 1, 160, 160, false}};
+        {"rotator.full", "Rotator", Kind::Rotator, 3, 3, 480, 456, true},
+        {"rotator.compact", "Rotator compact", Kind::Rotator, 2, 1, 320, 152, true},
+        {"tuner.full", "Tuner", Kind::Tuner, 2, 2, 320, 304, false},
+        {"tuner.compact", "Tuner compact", Kind::Tuner, 2, 1, 320, 152, false},
+        {"matrix.full", "Antenna matrix", Kind::Matrix, 3, 2, 480, 304, false},
+        {"matrix.compact", "Antenna selector", Kind::Matrix, 2, 1, 320, 152, false},
+        {"value", "Value", Kind::Rotator, 1, 1, 160, 152, false},
+        {"button", "Button", Kind::Rotator, 1, 1, 160, 152, false},
+        {"status", "Status", Kind::Rotator, 1, 1, 160, 152, false}};
     return c;
 }
 const WidgetSpec *widgetSpec(std::string_view type) {
@@ -51,10 +53,32 @@ std::string validate(const Layout &l) {
     }
     return {};
 }
+std::optional<WidgetPlacement> defaultWidgetPlacement(const Page &p, const WidgetSpec &s) {
+    std::vector<unsigned> runs(p.cols * p.rows, 1);
+    for (const auto &w : p.widgets)
+        for (unsigned y = w.row; y < std::min(p.rows, w.row + w.rows); ++y)
+            for (unsigned x = w.col; x < std::min(p.cols, w.col + w.cols); ++x)
+                runs[y * p.cols + x] = 0;
+    for (unsigned y = 0; y < p.rows; ++y) {
+        unsigned run = 0;
+        for (unsigned x = p.cols; x-- > 0;)
+            runs[y * p.cols + x] = runs[y * p.cols + x] ? ++run : (run = 0);
+    }
+    for (unsigned y = 0; y + s.minRows <= p.rows; ++y)
+        for (unsigned x = 0; x + s.minCols <= p.cols; ++x) {
+            bool fits = true;
+            for (unsigned h = 0; h < s.minRows; ++h)
+                if (runs[(y + h) * p.cols + x] < s.minCols) { fits = false; break; }
+            if (fits) return WidgetPlacement{x, y, s.minCols, s.minRows};
+        }
+    return {};
+}
 void Viewport::set(const Page &p, double w, double h) {
     page_ = &p;
     width_ = w;
-    height_ = h;
+    // The shared status rail owns the last 24 physical pixels.
+    // Последние 24 пикселя отведены общей строке состояния.
+    height_ = std::max(0., h - 24);
     offset_ = {};
 }
 void Viewport::scroll(double dx, double dy) {

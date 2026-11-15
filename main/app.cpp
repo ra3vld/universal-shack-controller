@@ -18,7 +18,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include <cstring>
+#include "lwip/sockets.h"
 #include <atomic>
+#include <array>
+#include <charconv>
 #include <new>
 #include "freertos/queue.h"
 namespace {
@@ -31,12 +34,27 @@ SemaphoreHandle_t mutex = nullptr;
 bool updating = false;
 SemaphoreHandle_t frameMutex = nullptr;
 QueueHandle_t frameQueue = nullptr;
-using Frame = std::shared_ptr<const std::vector<uint8_t>>;
-Frame latestFrame;
-struct FrameJob { httpd_req_t *request; Frame bytes; };
+SemaphoreHandle_t imageSlots = nullptr;
+SemaphoreHandle_t encoderMutex = nullptr;
+FrameStream imageStream;
+bool previousImage = false;
+uint32_t imageRevision = 0;
+using Frame = FrameBytes;
+std::shared_ptr<const PublishedFrame> latestFrame;
+std::atomic<bool> snapshotRequested{true};
+struct FrameJob {
+    httpd_req_t *request;
+    Frame bytes;
+    std::shared_ptr<const PublishedFrame> source;
+    bool stream = false;
+    bool continuous = false;
+    uint32_t base = 0;
+    int64_t queuedAt = 0;
+    bool raw = false;
+};
 struct Performance {
     std::atomic<uint32_t> frames{0}, renderUs{0}, renderMaxUs{0}, waitMaxUs{0},
-        presentUs{0}, encodeUs{0}, frameBytes{0};
+        presentUs{0}, encodeUs{0}, frameBytes{0}, imageWaitUs{0}, imageSendUs{0}, imageCompleteUs{0}, imageStage{0}, imageActive{0}, captureUs{0}, skippedSnapshots{0};
 } performance;
 void maximum(std::atomic<uint32_t> &value, uint32_t sample) {
     auto previous = value.load();
@@ -65,6 +83,8 @@ std::string header(httpd_req_t *req, const char *name) {
 }
 esp_err_t send(httpd_req_t *req, int status, std::string_view data,
                const char *type = "application/json") {
+    int nodelay = 1;
+    setsockopt(httpd_req_to_sockfd(req), IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof nodelay);
     char text[64];
     snprintf(text, sizeof text, "%d %s", status,
              status < 300    ? "OK"
@@ -79,31 +99,126 @@ esp_err_t send(httpd_req_t *req, int status, std::string_view data,
 }
 // Network writes run outside both the HTTP dispatcher and the control mutex.
 // Запись в сеть не блокирует HTTP-диспетчер и замок управления.
+Frame encodeImage(const PublishedFrame &f, bool stream, uint32_t base) {
+    const auto started = esp_timer_get_time();
+    Frame bytes;
+    if (stream) {
+        xSemaphoreTake(encoderMutex, portMAX_DELAY);
+        auto frame = imageStream.publish(*f.pixels, f.width, f.height, f.sequence,
+            f.sampledAt, f.pixels, previousImage && imageRevision == f.revision);
+        bytes = frame->packet(base);
+        imageRevision = f.revision; previousImage = true;
+        xSemaphoreGive(encoderMutex);
+    } else bytes = std::make_shared<const std::vector<uint8_t>>(encodeFrame(
+        *f.pixels, f.width, f.height, f.sequence, f.sampledAt));
+    performance.encodeUs = esp_timer_get_time() - started;
+    performance.frameBytes = bytes->size();
+    return bytes;
+}
+std::shared_ptr<const PublishedFrame> freshSnapshot(Millis requestedAt) {
+    for (;;) {
+        xSemaphoreTake(frameMutex, portMAX_DELAY);
+        auto frame = latestFrame;
+        xSemaphoreGive(frameMutex);
+        if (frame && int32_t(frame->sampledAt - requestedAt) >= 0) return frame;
+        snapshotRequested = true;
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+}
+// A stream keeps only the newest immutable frame; socket backpressure drops old samples.
+// Поток хранит только свежий снимок; медленная сеть пропускает старые отсчёты.
+void liveFrames(FrameJob &job) {
+    int nodelay = 1;
+    setsockopt(httpd_req_to_sockfd(job.request), IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof nodelay);
+    httpd_resp_set_type(job.request, "application/x-usc-frames");
+    httpd_resp_set_hdr(job.request, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(job.request, "X-Content-Type-Options", "nosniff");
+    uint32_t sent = 0;
+    std::vector<uint8_t> wire;
+    for (;;) {
+        xSemaphoreTake(frameMutex, portMAX_DELAY);
+        auto source = latestFrame;
+        xSemaphoreGive(frameMutex);
+        if (!source || source->sequence == sent) {
+            snapshotRequested = true;
+            vTaskDelay(pdMS_TO_TICKS(5));
+            continue;
+        }
+        performance.imageStage = 1;
+        auto bytes = encodeImage(*source, true, job.base);
+        wire.resize(4 + bytes->size());
+        for (unsigned i = 0; i < 4; ++i) wire[i] = uint32_t(bytes->size()) >> (i * 8);
+        std::memcpy(wire.data() + 4, bytes->data(), bytes->size());
+        performance.imageStage = 2;
+        auto started = esp_timer_get_time();
+        auto result = httpd_resp_send_chunk(job.request,
+            reinterpret_cast<const char *>(wire.data()), wire.size());
+        performance.imageSendUs = esp_timer_get_time() - started;
+        if (result != ESP_OK) break;
+        sent = source->sequence;
+        if ((*bytes)[16] != 2) {
+            job.base = 0;
+            for (unsigned i = 0; i < 4; ++i) job.base |= uint32_t((*bytes)[8 + i]) << (i * 8);
+        }
+        performance.imageStage = 0;
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+}
 void frameSender(void *) {
     FrameJob *job = nullptr;
     for (;;) {
         if (xQueueReceive(frameQueue, &job, portMAX_DELAY) == pdTRUE) {
-            send(job->request, 200,
-                 {reinterpret_cast<const char *>(job->bytes->data()), job->bytes->size()},
-                 "application/octet-stream");
+            ++performance.imageActive;
+            performance.imageWaitUs = esp_timer_get_time() - job->queuedAt;
+            if (job->source) {
+                job->source.reset();
+                job->source = freshSnapshot(Millis(job->queuedAt / 1000));
+            }
+            if (job->continuous) {
+                job->source.reset();
+                liveFrames(*job);
+            }
+            else {
+                performance.imageStage = 1;
+                if (!job->bytes && !job->raw) job->bytes = encodeImage(*job->source, job->stream, job->base);
+                performance.imageStage = 2;
+                auto started = esp_timer_get_time();
+                const auto *data = job->raw ? reinterpret_cast<const uint8_t *>(job->source->pixels->data()) : job->bytes->data();
+                const size_t size = job->raw ? job->source->pixels->size() * 2 : job->bytes->size();
+                send(job->request, 200, {reinterpret_cast<const char *>(data), size}, "application/octet-stream");
+                performance.imageSendUs = esp_timer_get_time() - started;
+            }
+            performance.imageStage = 3;
+            auto completing = esp_timer_get_time();
             httpd_req_async_handler_complete(job->request);
+            performance.imageCompleteUs = esp_timer_get_time() - completing;
+            performance.imageStage = 0;
+            --performance.imageActive;
+            xSemaphoreGive(imageSlots);
             delete job;
         }
     }
 }
-esp_err_t sendFrame(httpd_req_t *req, Frame bytes) {
-    if (!frameQueue || !bytes)
+esp_err_t sendFrame(httpd_req_t *req, Frame bytes,
+                    std::shared_ptr<const PublishedFrame> source = {}, bool stream = false, uint32_t base = 0, bool continuous = false, bool raw = false) {
+    if (!frameQueue || (!bytes && !source))
         return send(req, 503, "{\"error\":\"frame_unavailable\"}");
-    auto *job = new (std::nothrow) FrameJob{nullptr, std::move(bytes)};
+    auto *job = new (std::nothrow) FrameJob{nullptr, std::move(bytes), std::move(source), stream, continuous, base, esp_timer_get_time(), raw};
     if (!job)
         return send(req, 503, "{\"error\":\"frame_busy\"}");
+    if (xSemaphoreTake(imageSlots, 0) != pdTRUE) {
+        delete job;
+        return send(req, 503, "{\"error\":\"frame_busy\"}");
+    }
     if (httpd_req_async_handler_begin(req, &job->request) != ESP_OK) {
+        xSemaphoreGive(imageSlots);
         delete job;
         return send(req, 503, "{\"error\":\"frame_busy\"}");
     }
     if (xQueueSend(frameQueue, &job, 0) != pdTRUE) {
         send(job->request, 503, "{\"error\":\"frame_busy\"}");
         httpd_req_async_handler_complete(job->request);
+        xSemaphoreGive(imageSlots);
         delete job;
     }
     return ESP_OK;
@@ -156,6 +271,12 @@ esp_err_t handler(httpd_req_t *req) {
         const esp_partition_t *partition = esp_ota_get_next_update_partition(nullptr);
         if (!partition || req->content_len < 1024 || req->content_len > partition->size)
             return send(req, 400, "{\"error\":\"image_size\"}");
+        // Keep OTA scratch space out of every ordinary HTTP request's stack frame.
+        // Буфер OTA не должен занимать стек каждого обычного HTTP-запроса.
+        constexpr size_t chunkSize = 4096;
+        auto buffer = std::unique_ptr<char[]>(new (std::nothrow) char[chunkSize]);
+        if (!buffer)
+            return send(req, 503, "{\"error\":\"update_memory\"}");
         {
             Lock lock;
             if (updating)
@@ -166,15 +287,14 @@ esp_err_t handler(httpd_req_t *req) {
         }
         esp_ota_handle_t update = 0;
         esp_err_t error = esp_ota_begin(partition, req->content_len, &update);
-        char buffer[4096];
         size_t left = req->content_len;
         while (error == ESP_OK && left) {
-            int n = httpd_req_recv(req, buffer, std::min(left, sizeof buffer));
+            int n = httpd_req_recv(req, buffer.get(), std::min(left, chunkSize));
             if (n <= 0) {
                 error = ESP_FAIL;
                 break;
             }
-            error = esp_ota_write(update, buffer, n);
+            error = esp_ota_write(update, buffer.get(), n);
             left -= n;
         }
         if (error == ESP_OK)
@@ -220,6 +340,15 @@ esp_err_t handler(httpd_req_t *req) {
     if (path == "/api/v1/performance" && req->method == HTTP_GET) {
         JsonDocument d;
         d["now"] = nowMs();
+        d["displayCore"] = 1;
+        d["imageCore"] = 0;
+        d["lcdFramebuffers"] = 2;
+        d["alignedDrawBuffers"] = (uintptr_t(screen->pixels().data()) % 64) == 0;
+#ifdef CONFIG_LV_USE_PPA
+        d["lvglPpa"] = true;
+#else
+        d["lvglPpa"] = false;
+#endif
         d["frames"] = performance.frames.load();
         d["renderUs"] = performance.renderUs.load();
         d["renderMaxUs"] = performance.renderMaxUs.load();
@@ -227,24 +356,55 @@ esp_err_t handler(httpd_req_t *req) {
         d["presentUs"] = performance.presentUs.load();
         d["encodeUs"] = performance.encodeUs.load();
         d["frameBytes"] = performance.frameBytes.load();
+        d["imageWaitUs"] = performance.imageWaitUs.load();
+        d["imageSendUs"] = performance.imageSendUs.load();
+        d["imageCompleteUs"] = performance.imageCompleteUs.load();
+        d["imageStage"] = performance.imageStage.load();
+        d["imagePriority"] = 2;
+        d["displayPriority"] = 4;
+        d["controlPriority"] = 8;
+        d["imageWorkers"] = 2;
+        d["networkStackFree"] = idf::networkStackFree();
+        d["imageActive"] = performance.imageActive.load();
+        d["snapshotBuffers"] = 4;
+        d["captureUs"] = performance.captureUs.load();
+        d["skippedSnapshots"] = performance.skippedSnapshots.load();
+        char image[65];
+        const auto *description = esp_app_get_description();
+        for (unsigned i = 0; i < 32; ++i)
+            snprintf(image + i * 2, 3, "%02x", description->app_elf_sha256[i]);
+        d["image"] = image;
         std::string data;
         serializeJson(d, data);
         return send(req, 200, data);
     }
+    if (path == "/api/v1/frame/stream" && req->method == HTTP_GET) {
+        xSemaphoreTake(frameMutex, portMAX_DELAY);
+        auto frame = latestFrame;
+        xSemaphoreGive(frameMutex);
+        return sendFrame(req, {}, std::move(frame), true, 0, true);
+    }
     if (path == "/api/v1/frame" && req->method == HTTP_GET) {
         xSemaphoreTake(frameMutex, portMAX_DELAY);
-        auto bytes = latestFrame;
+        auto frame = latestFrame;
         xSemaphoreGive(frameMutex);
-        return sendFrame(req, std::move(bytes));
+        if (!frame) return sendFrame(req, {});
+        char query[96], value[16];
+        if (httpd_req_get_url_query_str(req, query, sizeof query) == ESP_OK &&
+            httpd_query_key_value(query, "base", value, sizeof value) == ESP_OK) {
+            uint32_t base = 0;
+            auto parsed = std::from_chars(value, value + strlen(value), base);
+            if (parsed.ec != std::errc{} || *parsed.ptr)
+                return send(req, 400, "{\"error\":\"invalid_frame_base\"}");
+            return sendFrame(req, {}, std::move(frame), true, base);
+        }
+        return sendFrame(req, {}, std::move(frame));
     }
     if (path == "/api/v1/screen" && req->method == HTTP_GET) {
-        auto copy = std::make_shared<std::vector<uint8_t>>();
-        copy->resize(800 * 480 * 2);
-        {
-            Lock lock;
-            std::memcpy(copy->data(), screen->pixels().data(), copy->size());
-        }
-        return sendFrame(req, std::move(copy));
+        xSemaphoreTake(frameMutex, portMAX_DELAY);
+        auto frame = latestFrame;
+        xSemaphoreGive(frameMutex);
+        return sendFrame(req, {}, std::move(frame), false, 0, false, true);
     }
     HttpResponse result;
     {
@@ -329,6 +489,10 @@ void controls(void *) {
     }
 }
 void display(void *) {
+    std::shared_ptr<const std::vector<uint16_t>> pixels;
+    std::array<std::shared_ptr<std::vector<uint16_t>>, 4> snapshots;
+    for (auto &buffer : snapshots) buffer = std::make_shared<std::vector<uint16_t>>(800 * 480);
+    uint32_t revision = 0;
     bool firstFrame = true;
     Millis rendered = 0;
     Millis diagnosticsAt = 0;
@@ -354,7 +518,7 @@ void display(void *) {
             auto now = nowMs();
             if (!updating)
                 screen->touch({read == ESP_OK, pressed, {double(x), double(y)}, now, 0});
-            if (firstFrame || elapsed(now, rendered, 40)) {
+            if (firstFrame || elapsed(now, rendered, 33)) {
                 if (firstFrame || elapsed(now, diagnosticsAt, 1000)) {
                     SystemDiagnostics status;
                     status.freeRam = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -385,14 +549,37 @@ void display(void *) {
             auto started = esp_timer_get_time();
             board_p4_present_rotated(screen->pixels().data(), 800, 480);
             performance.presentUs = esp_timer_get_time() - started;
-            started = esp_timer_get_time();
-            auto bytes = std::make_shared<const std::vector<uint8_t>>(encodeFrame(
-                screen->pixels(), 800, 480, performance.frames.load() + 1, rendered));
-            performance.encodeUs = esp_timer_get_time() - started;
-            performance.frameBytes = bytes->size();
-            xSemaphoreTake(frameMutex, portMAX_DELAY);
-            latestFrame = std::move(bytes);
-            xSemaphoreGive(frameMutex);
+            bool publish = false;
+            // Capture only when a low-priority consumer is ready for another sample.
+            // Снимок нужен только когда низкоприоритетный читатель готов к новому отсчёту.
+            const bool requested = snapshotRequested.exchange(false);
+            if (requested || !pixels) {
+                publish = true;
+                if (!pixels || revision != screen->frameRevision()) {
+                    publish = false;
+                    // Never wait for a network reader or allocate a raster in the display loop.
+                    // Дисплей не ждёт сетевого читателя и не выделяет растр в цикле вывода.
+                    for (auto &buffer : snapshots) if (buffer.use_count() == 1) {
+                        auto captured = esp_timer_get_time();
+                        std::memcpy(buffer->data(), screen->pixels().data(), buffer->size() * 2);
+                        performance.captureUs = esp_timer_get_time() - captured;
+                        pixels = buffer;
+                        revision = screen->frameRevision();
+                        publish = true;
+                        break;
+                    }
+                    if (!publish) { ++performance.skippedSnapshots; snapshotRequested = true; }
+                }
+            }
+            if (publish) {
+                auto bytes = std::make_shared<PublishedFrame>();
+                bytes->pixels = pixels; bytes->width = 800; bytes->height = 480;
+                bytes->sequence = performance.frames.load() + 1; bytes->sampledAt = rendered;
+                bytes->revision = revision;
+                xSemaphoreTake(frameMutex, portMAX_DELAY);
+                latestFrame = std::move(bytes);
+                xSemaphoreGive(frameMutex);
+            }
             ++performance.frames;
             if (firstFrame) {
                 ESP_LOGI("usc-ui", "First frame: render %u us; PPA %u us; encode %u us; stack %u bytes",
@@ -401,8 +588,12 @@ void display(void *) {
                 firstFrame = false;
             }
         }
-        if (xTaskDelayUntil(&wake, pdMS_TO_TICKS(5)) == pdFALSE)
+        if (xTaskDelayUntil(&wake, pdMS_TO_TICKS(5)) == pdFALSE) {
+            // Yield after a slow frame; do not accumulate catch-up polls.
+            // Уступить CPU после медленного кадра без опросов вдогонку.
             vTaskDelay(1);
+            wake = xTaskGetTickCount();
+        }
     }
 }
 } // namespace
@@ -424,8 +615,13 @@ extern "C" void app_main() {
     mutex = xSemaphoreCreateMutex();
     frameMutex = xSemaphoreCreateMutex();
     frameQueue = xQueueCreate(2, sizeof(FrameJob *));
-    configASSERT(mutex && frameMutex && frameQueue);
-    configASSERT(xTaskCreate(frameSender, "usc-frame", 6144, nullptr, 3, nullptr) == pdPASS);
+    imageSlots = xSemaphoreCreateCounting(2, 2);
+    encoderMutex = xSemaphoreCreateMutex();
+    configASSERT(mutex && frameMutex && frameQueue && encoderMutex && imageSlots);
+    // Two bounded senders keep a slow snapshot client from blocking the live viewer.
+    // Два передатчика не дают медленному клиенту снимков задерживать веб-просмотр.
+    for (unsigned i = 0; i < 2; ++i)
+        configASSERT(xTaskCreatePinnedToCore(frameSender, "usc-frame", 6144, nullptr, 2, nullptr, 0) == pdPASS);
     static usc::Screen displayScreen(*app);
     screen = &displayScreen;
     bool network = usc::idf::networkStart(app->config());
@@ -435,7 +631,12 @@ extern "C" void app_main() {
     httpd_config_t http = HTTPD_DEFAULT_CONFIG();
     http.uri_match_fn = httpd_uri_match_wildcard;
     http.max_uri_handlers = 8;
+    // Browsers retain idle/preconnect sockets alongside the two image streams.
+    // Браузеры держат свободные соединения рядом с двумя потоками изображений.
+    http.max_open_sockets = 12;
+    http.lru_purge_enable = true;
     http.stack_size = 12288;
+    http.core_id = 0;
     http.recv_wait_timeout = 5;
     http.send_wait_timeout = 5;
     httpd_handle_t server = nullptr;
@@ -448,8 +649,8 @@ extern "C" void app_main() {
         get.method = HTTP_POST;
         httpd_register_uri_handler(server, &get);
     }
-    xTaskCreate(controls, "usc-control", 12288, nullptr, 8, nullptr);
-    xTaskCreate(display, "usc-display", 12288, nullptr, 4, nullptr);
+    xTaskCreatePinnedToCore(controls, "usc-control", 12288, nullptr, 8, nullptr, 0);
+    xTaskCreatePinnedToCore(display, "usc-display", 12288, nullptr, 4, nullptr, 1);
     if (error.empty() && network)
         esp_ota_mark_app_valid_cancel_rollback();
 }

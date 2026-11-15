@@ -8,7 +8,7 @@ The screen contains a configurable viewport, initially 5×3 cells. Its field can
 
 Drag a widget title, empty space or the bottom rail to scroll. Device gestures retain their original widget until release, including when crossing another widget. Manual movement uses a renewable lease; lost touch cancels it. Use the page selector in the browser or tap the left/right ends of the bottom rail to change pages.
 
-In the full rotator widget, touch or drag the circular scale to send a target immediately in either manual or automatic mode. No Go confirmation is required. Change Manual/Auto at the lower left of the widget; STOP appears at the lower right during motion.
+In the full rotator widget, touch or drag the circular scale to send a target immediately in either manual or automatic mode. No Go confirmation is required. The triangular button at the lower left shows M (manual) or A (automatic) and changes the mode. STOP appears below the target in the centre during motion. Tap the rotator name at the top to cycle through the configured rotators; this selects the device controlled by this large widget. The bottom status line has its own space below the widgets.
 
 ## Build and run
 
@@ -37,7 +37,7 @@ For a host build without ESP-IDF, obtain LVGL v9.6.0 separately and pass `--lvgl
 1. On the welcome screen, tap **Connect Wi-Fi**, select your network and enter its password using the on-screen keyboard. Choose automatic addressing (DHCP) or enter a static IP address, subnet mask, gateway and optional DNS. After connection succeeds, tap **Keep connection** to save it. On first setup the device then opens the MQTT, devices and physical-controls wizard.
 2. Open the displayed station address in your browser. Alternatively, join the `USC-xxxxxx` access point using the displayed eight-digit password and open **http://192.168.4.1**. Leading zeros are part of the password.
 3. Enter device and I/O bindings in **Devices & I/O**. [Configuration reference](docs/configuration.md) describes channels and examples.
-4. Arrange widgets in **Layout**. Choose the visible grid, field dimensions, widget positions, sizes and scale mode. Drag tiles to move them; drag their bottom-right corner to resize.
+4. Arrange widgets in **Layout**. Choose the visible grid, field dimensions, widget positions, sizes and scale mode. Drag tiles to move them; drag their bottom-right corner to resize. Automatic placement uses 3×3 cells for a full rotator and 2×2 for a full tuner. The setup wizard extends the field when needed. The full tuner has two vertical power meters with numeric values below; its SWR reading and control buttons remain visible. Explicitly selected compact widgets keep their compact size. Switcher buttons show antenna numbers (1, 2, …) and OFF, with the largest text that fits each button.
 5. Select **Apply trial**, check the result, then **Keep changes** within three minutes. Unconfirmed changes are discarded on timeout or restart. **Restore saved** discards the trial.
 6. Network and physical-device changes made in the browser take effect after confirmation and **Restart controller**. Layout changes apply immediately. Wi-Fi configured on the device applies immediately and is saved separately after a successful connection. A restart stops active controls.
 

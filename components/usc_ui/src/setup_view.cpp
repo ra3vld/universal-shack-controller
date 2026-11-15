@@ -61,7 +61,7 @@ SetupView::SetupView(Application &app, MqttService &mqtt, DiscoveryService &disc
     display_ = lv_display_create(800, 480);
     lv_display_set_color_format(display_, LV_COLOR_FORMAT_RGB565);
     lv_display_set_buffers(display_, pixels_.data(), nullptr, pixels_.size() * 2,
-                           LV_DISPLAY_RENDER_MODE_FULL);
+                           LV_DISPLAY_RENDER_MODE_DIRECT);
     lv_display_set_flush_cb(
         display_, [](lv_display_t *d, const lv_area_t *, uint8_t *) { lv_display_flush_ready(d); });
     root_ = lv_display_get_screen_active(display_);
@@ -82,6 +82,7 @@ SetupView::~SetupView() {
 }
 void SetupView::page(Page p) {
     page_ = p;
+    restoreScroll_ = -1;
     dirty_ = true;
 }
 void SetupView::cancelInput() {
@@ -199,21 +200,61 @@ lv_obj_t *SetupView::button(lv_obj_t *parent, int x, int y, int w, int h, const 
     lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(l, LV_ALIGN_CENTER, 0, 0);
-    auto a = std::make_unique<Action>(Action{this, id});
+    auto a = std::make_unique<Action>(Action{this, id, {}});
     lv_obj_add_event_cb(
         o,
         [](lv_event_t *e) {
             auto *a = static_cast<Action *>(lv_event_get_user_data(e));
-            a->self->action(a->id);
+            if (a->choose) a->choose();
+            else a->self->action(a->id);
         },
         LV_EVENT_CLICKED, a.get());
     actions_.push_back(std::move(a));
     return o;
 }
+lv_obj_t *SetupView::choice(lv_obj_t *parent, int &y, const std::string &text, bool selected,
+                            std::function<void()> select) {
+    auto *o = button(parent, 12, y, 728, 48, text, 0, selected);
+    actions_.back()->choose = [this, parent, select = std::move(select)] {
+        error_.clear();
+        restoreScroll_ = lv_obj_get_scroll_y(parent);
+        select();
+        dirty_ = true;
+    };
+    y += 58;
+    return o;
+}
+void SetupView::binaryChoices(lv_obj_t *parent, int &y, const std::string &name, bool selected,
+                              const std::string &no, const std::string &yes,
+                              std::function<void(bool)> select, bool enabled) {
+    for (bool value : {false, true}) {
+        auto *o = choice(parent, y, name + ": " + (value ? yes : no), value == selected,
+                         [select, value] { select(value); });
+        if (!enabled) lv_obj_add_state(o, LV_STATE_DISABLED);
+    }
+}
+void SetupView::numberChoices(lv_obj_t *parent, int &y, const std::string &name, unsigned selected,
+                              unsigned count, std::function<void(unsigned)> select) {
+    label(parent, 12, y, 728, name, 22, muted);
+    y += 32;
+    const unsigned columns = std::min(8u, count);
+    for (unsigned i = 1; i <= count; ++i) {
+        auto *o = button(parent, 12 + ((i - 1) % columns) * (728 / columns),
+                         y + ((i - 1) / columns) * 58, 728 / columns - 8, 48,
+                         std::to_string(i), 0, i == selected);
+        actions_.back()->choose = [this, parent, select, i] {
+            error_.clear();restoreScroll_ = lv_obj_get_scroll_y(parent);
+            select(i);dirty_ = true;
+        };
+        (void)o;
+    }
+    if (columns) y += ((count + columns - 1) / columns) * 58;
+}
 lv_obj_t *SetupView::list() {
     auto *o = box(root_, 24, 80, 752, 310);
     lv_obj_set_scrollable(o, true);
     lv_obj_set_scroll_dir(o, LV_DIR_VER);
+    list_ = o;
     return o;
 }
 void SetupView::title(const std::string &text) {
@@ -320,9 +361,10 @@ void SetupView::action(int id) {
         dirty_ = true;
         if (languageChanged_)
             languageChanged_(ru);
+        if (list_)
+            restoreScroll_ = lv_obj_get_scroll_y(list_);
         break;
     }
-
     case 1:
         begin(true);
         break;
@@ -354,11 +396,6 @@ void SetupView::action(int id) {
         break;
     case 11:
         keyboard(port_, Page::Mqtt, true);
-        break;
-    case 12:
-        mqttSettings_.tls = !mqttSettings_.tls;
-        port_ = mqttSettings_.tls ? "8883" : "1883";
-        dirty_ = true;
         break;
     case 13:
         keyboard(mqttSettings_.user, Page::Mqtt);
@@ -458,47 +495,14 @@ void SetupView::action(int id) {
     case 46:
         keyboard(options_.label, Page::Parameters);
         break;
-    case 47:
-        options_.axes = options_.axes == 2 ? 1 : 2;
-        dirty_ = true;
-        break;
-    case 48:
-        options_.antennas = std::max(1u, options_.antennas - 1);
-        dirty_ = true;
-        break;
-    case 49:
-        options_.antennas = std::min(32u, options_.antennas + 1);
-        dirty_ = true;
-        break;
-    case 50:
-        options_.activeLow = !options_.activeLow;
-        dirty_ = true;
-        break;
     case 51:
         keyboard(address_, Page::Parameters, true);
-        break;
-    case 52:
-        options_.ptt = !options_.ptt;
-        dirty_ = true;
-        break;
-    case 53:
-        options_.inhibit = !options_.inhibit;
-        dirty_ = true;
-        break;
-    case 54:
-        options_.tci = !options_.tci;
-        dirty_ = true;
         break;
     case 55:
         keyboard(options_.tciUri, Page::Parameters);
         break;
     case 56:
         prepareProposal();
-        break;
-    case 57:
-        options_.pwmExpander = !options_.pwmExpander;
-        address_ = options_.pwmExpander ? "64" : "0";
-        dirty_ = true;
         break;
     case 60:
         transport_ = SearchTransport::Udp;
@@ -520,14 +524,6 @@ void SetupView::action(int id) {
         remote_.protocol = options_.kind == Kind::Rotator ? "g5500" : "ldg";
         remotePort_ = options_.kind == Kind::Rotator ? "4534" : "80";
         page(Page::Remote);
-        break;
-    case 64:
-        remote_.protocol =
-            remote_.protocol == "usc" ? (options_.kind == Kind::Rotator ? "g5500" : "ldg") : "usc";
-        remotePort_ = remote_.protocol == "usc"     ? "4535"
-                      : remote_.protocol == "g5500" ? "4534"
-                                                    : "80";
-        dirty_ = true;
         break;
     case 65:
         keyboard(remote_.host, Page::Remote);
@@ -575,10 +571,6 @@ void SetupView::action(int id) {
     case 74:
         page(Page::Search);
         break;
-    case 75:
-        remote_.https = !remote_.https;
-        dirty_ = true;
-        break;
     case 80:
         page(pinBack_);
         break;
@@ -599,29 +591,6 @@ void SetupView::action(int id) {
     case 83:
         page(Page::Pinout);
         break;
-    case 90:
-        buttons_ = !buttons_;
-        dirty_ = true;
-        break;
-    case 91:
-        joystick_ = !joystick_;
-        dirty_ = true;
-        break;
-    case 92:
-        joystickButton_ = !joystickButton_;
-        dirty_ = true;
-        break;
-    case 93: {
-        std::vector<std::string> choices = {""};
-        for (auto io : coordinator_.draft().hardware["io"].as<JsonArrayConst>())
-            if (std::string_view(io["driver"] | "") == "pcf8575")
-                choices.push_back(io["id"] | "");
-        choices.push_back("newpcf");
-        auto it = std::find(choices.begin(), choices.end(), buttonIo_);
-        buttonIo_ = it == choices.end() || ++it == choices.end() ? choices.front() : *it;
-        dirty_ = true;
-        break;
-    }
     case 94:
         proposal_ = proposeInputs(coordinator_.draft(), inputTarget_, buttons_, joystick_,
                                   joystickButton_, board_, buttonIo_);
@@ -637,65 +606,37 @@ void SetupView::action(int id) {
     case 95:
         page(Page::ButtonActions);
         break;
-    case 96:
-        for (auto p : proposal_.config.controls.as<JsonArray>())
-            if (proposal_.id == (p["id"] | "")) {
-                p["joystick"]["invertX"] = !(p["joystick"]["invertX"] | false);
-            }
-        dirty_ = true;
-        break;
-    case 97:
-        for (auto p : proposal_.config.controls.as<JsonArray>())
-            if (proposal_.id == (p["id"] | "")) {
-                p["joystick"]["invertY"] = !(p["joystick"]["invertY"] | false);
-            }
-        dirty_ = true;
-        break;
-    case 98:
-        for (auto p : proposal_.config.controls.as<JsonArray>())
-            if (proposal_.id == (p["id"] | ""))
-                p["joystick"]["swap"] = !(p["joystick"]["swap"] | false);
-        dirty_ = true;
-        break;
     case 100:
         page(keyboardBack_);
         editing_ = nullptr;
         break;
     case 101:
-        showSecret_ = !showSecret_;
-        if (textarea_)
-            lv_textarea_set_password_mode(textarea_, !showSecret_);
+    case 102:
+        showSecret_ = id == 101;
+        if (textarea_) lv_textarea_set_password_mode(textarea_, !showSecret_);
+        dirty_ = true;
+        break;
+    case 110:
+        coordinator_.begin(now_);
+        page(Page::RemoveDevices);
+        break;
+    case 111: {
+        auto next = coordinator_.draft();
+        if (removeDevice(next, removeTarget_, error_)) {
+            coordinator_.edit() = std::move(next);
+            finish();
+        } else dirty_ = true;
+        break;
+    }
+    case 112:
+        app_.setupEditing(false);
+        page(Page::Menu);
+        break;
+    case 113:
+        page(Page::RemoveDevices);
         break;
     default:
-        if (id >= 200 && id < 224) {
-            for (auto p : proposal_.config.controls.as<JsonArray>())
-                if (proposal_.id == (p["id"] | "")) {
-                    auto b = p["buttons"][id - 200];
-                    auto choices = buttonActions(proposal_.config, inputTarget_);
-                    auto old = std::string(b["action"] | "");
-                    auto i = std::find(choices.begin(), choices.end(), old);
-                    b["action"] = i == choices.end() || ++i == choices.end() ? choices.front() : *i;
-                    b["index"] = 0;
-                }
-            dirty_ = true;
-        } else if (id >= 400 && id < 424) {
-            for (auto p : proposal_.config.controls.as<JsonArray>())
-                if (proposal_.id == (p["id"] | "")) {
-                    auto b = p["buttons"][id - 400];
-                    b["input"] =
-                        ((b["input"] | 0) + 1) %
-                        buttonValues(proposal_.config, inputTarget_, b["action"] | "", true);
-                }
-            dirty_ = true;
-        } else if (id >= 300 && id < 324) {
-            for (auto p : proposal_.config.controls.as<JsonArray>())
-                if (proposal_.id == (p["id"] | "")) {
-                    auto b = p["buttons"][id - 300];
-                    b["index"] = ((b["index"] | 0) + 1) %
-                                 buttonValues(proposal_.config, inputTarget_, b["action"] | "");
-                }
-            dirty_ = true;
-        }
+        break;
     }
 }
 } // namespace usc
@@ -709,6 +650,7 @@ void SetupView::connector() {
         int y = 98 + int((pin.contact - 1) / 2) * 22;
         bool right = pin.contact % 2 == 0;
         int x = right ? 625 : 590;
+        const bool isSelected = selected >= 0 && pin.gpio == selected;
         bool wired = false;
         for (auto &w : proposal_.wiring)
             if (w.gpio >= 0 && w.gpio == pin.gpio)
@@ -721,17 +663,29 @@ void SetupView::connector() {
             color = 0x3e7894;
         auto *o = box(root_, x, y, 22, 20, color);
         lv_obj_set_style_radius(o, 5, 0);
-        if ((selected >= 0 && pin.gpio == selected) || pin.contact == 1) {
+        if (pin.contact == 1) {
             lv_obj_set_style_border_width(o, 2, 0);
             lv_obj_set_style_border_color(o, lv_color_hex(accent), 0);
         }
         auto *n = label(o, 0, 0, 22, std::to_string(pin.contact), 18);
         lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_align(n, LV_ALIGN_CENTER, 0, 0);
-        auto *l = label(root_, right ? 653 : 444, y + 1, right ? 140 : 140, pin.label, 18, muted);
+        auto *l = label(root_, right ? 653 : 444, y + 1, right ? 140 : 140, pin.label, 18,
+                        isSelected ? accent : muted);
         lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
         if (!right)
             lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_RIGHT, 0);
+        if (isSelected) {
+            lv_obj_update_layout(l);
+            auto *frame = box(root_, right ? 623 : 440, y - 2, 174,
+                              std::max(20, int(lv_obj_get_height(l)) + 1) + 4, 0);
+            lv_obj_set_style_bg_opa(frame, LV_OPA_TRANSP, 0);
+            lv_obj_set_style_border_width(frame, 2, 0);
+            lv_obj_set_style_border_color(frame, lv_color_hex(accent), 0);
+            lv_obj_set_style_radius(frame, 4, 0);
+            lv_obj_remove_flag(frame, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_remove_flag(frame, LV_OBJ_FLAG_SCROLLABLE);
+        }
     }
 }
 void SetupView::build() {
@@ -740,6 +694,7 @@ void SetupView::build() {
     down_ = false;
     lv_obj_clean(root_);
     actions_.clear();
+    list_ = nullptr;
     textarea_ = nullptr;
     lv_obj_remove_style_all(root_);
     lv_obj_set_scrollable(root_, false);
@@ -777,6 +732,7 @@ void SetupView::build() {
         button(content, 12, 12, 728, 56, "Wi-Fi", 3);
         button(content, 12, 80, 728, 56, tr("Мастер настройки", "Setup wizard"), 1, true);
         button(content, 12, 148, 728, 56, tr("Добавить устройство", "Add a device"), 2);
+        button(content, 12, 216, 728, 56, tr("Удалить устройство", "Remove a device"), 110);
         footer(4, tr("Основной экран", "Dashboard"), 0, "");
         if (!error_.empty())
             label(root_, 28, 393, 744, errorText(error_, ru_), 18, 0xf3b16a);
@@ -812,6 +768,10 @@ void SetupView::build() {
         buildInputOptionsPage();
     } else if (page_ == Page::ButtonActions) {
         buildButtonActionsPage();
+    } else if (page_ == Page::RemoveDevices) {
+        buildRemoveDevicesPage();
+    } else if (page_ == Page::RemoveConfirm) {
+        buildRemoveConfirmPage();
     } else if (page_ == Page::Placeholder) {
         buildPlaceholderPage();
     } else if (page_ == Page::Restart) {
@@ -821,6 +781,11 @@ void SetupView::build() {
     }
     if (!error_.empty())
         label(root_, 28, 393, 744, errorText(error_, ru_), 18, 0xf3b16a);
+    if (list_ && restoreScroll_ >= 0) {
+        lv_obj_update_layout(list_);
+        lv_obj_scroll_to_y(list_, restoreScroll_, LV_ANIM_OFF);
+    }
+    restoreScroll_ = -1;
 }
 void SetupView::render(Millis now) {
     now_ = now;

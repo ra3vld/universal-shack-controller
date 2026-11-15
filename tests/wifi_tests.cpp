@@ -355,9 +355,10 @@ static void workspaceNavigation() {
             assert(!s.busy);
         auto empty = boot.app.config();
         std::string error;
-        empty.devices.to<JsonArray>();
-        for (auto &page : empty.layout.pages)
-            page.widgets.clear();
+        while (empty.devices.size()) {
+            std::string id = empty.devices[0]["id"] | "";
+            assert(removeDevice(empty, id, error));
+        }
         JsonDocument request;
         request["expectedRevision"] = boot.app.config().revision;
         deserializeJson(request["config"], encodeConfig(empty));

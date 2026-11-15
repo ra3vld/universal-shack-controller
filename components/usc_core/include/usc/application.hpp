@@ -16,6 +16,10 @@ class DeviceFactory {
     virtual bool liveReconfigure() const {
         return true;
     }
+    virtual bool liveReconfigure(const Configuration &) const {
+        return liveReconfigure();
+    }
+    virtual void wifiApplied(const WifiSettings &) {}
     virtual bool prepare(const Configuration &, std::string &) = 0;
     virtual std::unique_ptr<Device> create(JsonVariantConst, uint64_t, std::string &) = 0;
     virtual void tick(Runtime &, Millis) {}

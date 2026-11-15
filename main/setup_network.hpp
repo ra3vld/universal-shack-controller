@@ -6,6 +6,7 @@
 namespace usc::idf {
 using MqttReceiver = void (*)(void *, esp_event_base_t, int32_t, void *);
 bool setupNetworkStart(const Configuration &, MqttReceiver);
+void setupNetworkConfiguration(const Configuration &);
 MqttService &mqttService();
 DiscoveryService &discoveryService();
 bool mqttPublish(std::string_view topic, std::string_view data, int qos = 0, bool retain = false);

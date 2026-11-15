@@ -34,6 +34,7 @@ esp_websocket_client_handle_t tci = nullptr;
 ldg::TciProtocol radio;
 SemaphoreHandle_t radioLock = nullptr;
 bool subscribed = false;
+TaskHandle_t networkTask = nullptr;
 constexpr size_t UdpBufferSize = 8192;
 struct SerialPeer {
     std::string id;
@@ -379,13 +380,16 @@ bool networkStart(const Configuration &c) {
         }
     }
     auto buffer = std::unique_ptr<char[]>(new (std::nothrow) char[UdpBufferSize]);
-    if (!buffer || xTaskCreate(worker, "usc-network", 6144, buffer.get(), 3, nullptr) != pdPASS)
+    if (!buffer || xTaskCreate(worker, "usc-network", 6144, buffer.get(), 3, &networkTask) != pdPASS)
         return false;
     buffer.release();
     return true;
 }
 bool networkSend(std::string_view peer, std::string_view data) {
     return enqueue(outgoing, peer, data);
+}
+unsigned networkStackFree() {
+    return networkTask ? unsigned(uxTaskGetStackHighWaterMark(networkTask)) : 0;
 }
 bool networkReceive(Packet &packet) {
     Packet *p = nullptr;

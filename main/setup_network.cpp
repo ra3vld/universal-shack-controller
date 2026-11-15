@@ -83,7 +83,7 @@ class SetupNetwork final : public MqttService {
     MqttSettings saved_, active_;
     MqttStatus mqttState_;
     DiscoveryStatus scanState_;
-    Configuration config_;
+    std::shared_ptr<const Configuration> config_;
     std::string node_, uri_, fragment_, fragmentTopic_, nonce_;
     bool fragmentRetained_ = false, apply_ = false, scanRequested_ = false;
     int fragmentExpected_ = 0, socket_ = -1;
@@ -100,7 +100,9 @@ class SetupNetwork final : public MqttService {
         ++scanState_.revision;
     }
     std::string advertise(std::string_view packet) {
-        return discoveryAdvertisement(config_, node_, packet);
+        std::shared_ptr<const Configuration> snapshot;
+        { Lock lock(stateLock_); snapshot = config_; }
+        return snapshot ? discoveryAdvertisement(*snapshot, node_, packet) : std::string{};
     }
     static void event(void *self, esp_event_base_t base, int32_t id, void *data) {
         auto &context = *static_cast<EventContext *>(self);
@@ -508,8 +510,14 @@ class SetupNetwork final : public MqttService {
     }
 
   public:
+    void configuration(const Configuration &c) {
+        if (!stateLock_) return;
+        auto snapshot = std::make_shared<const Configuration>(c);
+        Lock lock(stateLock_);
+        config_ = std::move(snapshot);
+    }
     bool start(const Configuration &c, MqttReceiver receiver) {
-        config_ = c;
+        config_ = std::make_shared<const Configuration>(c);
         node_ = networkNode(c);
         receiver_ = receiver;
         stateLock_ = xSemaphoreCreateMutex();
@@ -649,5 +657,8 @@ bool mqttPublish(std::string_view t, std::string_view d, int qos, bool retain) {
 }
 std::string discoveryReply(std::string_view packet) {
     return network.reply(packet);
+}
+void setupNetworkConfiguration(const Configuration &c) {
+    network.configuration(c);
 }
 } // namespace usc::idf

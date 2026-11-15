@@ -18,6 +18,8 @@ void encodeLayout(JsonVariant, const Layout &);
 bool decodeConfig(std::string_view, Configuration &, std::string &);
 std::string encodeConfig(const Configuration &, bool secrets = true);
 std::string validateConfiguration(const Configuration &);
+bool removeDevice(Configuration &, std::string_view id, std::string &error);
+bool devicesCanApplyLive(const Configuration &active, const Configuration &next);
 bool decodeEpoch(JsonVariantConst, uint64_t &);
 bool decodeCommand(JsonVariantConst, Command &, std::string &);
 void encodeSnapshot(JsonVariant, const Snapshot &);

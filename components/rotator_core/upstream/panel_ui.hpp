@@ -62,6 +62,7 @@ class PanelUi {
   lv_obj_t *wifiSlash_ = nullptr, *wifiAp_ = nullptr, *mqtt_ = nullptr;
   lv_obj_t *bluetooth_ = nullptr, *ip_ = nullptr, *heap_ = nullptr;
   lv_obj_t *modeButton_ = nullptr;
+  bool triangleMode_ = false;
   lv_obj_t *currentMarker_ = nullptr, *targetMarker_ = nullptr;
   lv_obj_t *arrows_[4]{}, *secondaryAngle_ = nullptr, *secondaryTarget_ = nullptr;
   panel::TouchLayout touchLayout_{};
@@ -83,6 +84,7 @@ class PanelUi {
   static void animateMarker(void *motion, int32_t value);
   static void updateMarker(MarkerMotion &motion, float degrees, bool valid, bool reset, bool shortest);
   static void drawLimits(lv_event_t *event);
+  static void drawMode(lv_event_t *event);
 public:
   const panel::TouchLayout &touchLayout() const {
     return touchLayout_;

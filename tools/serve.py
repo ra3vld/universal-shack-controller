@@ -23,7 +23,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if size>131072:self.send_error(413);return
             if core.poll() is not None:self.send_error(503,'Runtime stopped');return
             with lock:
-                core.stdin.write(json.dumps({'method':method,'path':path,'body':self.rfile.read(size).decode()})+'\n');core.stdin.flush()
+                core.stdin.write(json.dumps({'method':method,'path':self.path if path=='/api/v1/frame' else path,'body':self.rfile.read(size).decode()})+'\n');core.stdin.flush()
                 line=core.stdout.readline()
             if not line:self.send_error(503,'Runtime stopped');return
             r=json.loads(line);data=bytes.fromhex(r['hex']) if 'hex' in r else r['body'].encode();kind='application/octet-stream' if 'hex' in r else 'application/json'

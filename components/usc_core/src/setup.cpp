@@ -20,6 +20,17 @@ std::string uniqueId(const Configuration &c, std::string prefix) {
             return id;
     }
 }
+std::string uniquePeerId(JsonArrayConst peers, const std::string &base) {
+    for (unsigned i = 1;; ++i) {
+        auto id = i == 1 ? base : base + "_" + std::to_string(i);
+        bool used = false;
+        for (auto peer : peers)
+            if (id == (peer["id"] | ""))
+                used = true;
+        if (!used)
+            return id;
+    }
+}
 JsonObject byId(JsonArray list, const std::string &id) {
     for (auto d : list)
         if (id == (d["id"] | ""))
@@ -107,12 +118,6 @@ struct Builder {
         return "panel_i2c";
     }
 };
-bool occupied(const Page &p, unsigned x, unsigned y, unsigned w, unsigned h) {
-    for (auto &v : p.widgets)
-        if (x < v.col + v.cols && x + w > v.col && y < v.row + v.rows && y + h > v.row)
-            return true;
-    return false;
-}
 } // namespace
 bool SetupProposal::setPin(unsigned index, int gpio, const BoardProfile &board, std::string &why) {
     if (index >= wiring.size() || !wiring[index].editable ||
@@ -441,8 +446,13 @@ SetupProposal proposeRemote(const Configuration &c, const DiscoveredDevice &foun
             return p;
         }
     }
-    if (peer.isNull())
+    if (peer.isNull()) {
+        // Peer entries can outlive a removed device, or still serve another one.
+        // USC MQTT peer IDs identify remote nodes and must remain unchanged.
+        if (found.protocol != "usc" || !mqtt)
+            id = uniquePeerId(peers, id);
         peer = peers.add<JsonObject>();
+    }
     peer["id"] = id;
     peer["protocol"] = found.protocol;
     d["peer"] = id;
@@ -604,17 +614,9 @@ SetupProposal proposeInputs(const Configuration &c, std::string_view target, boo
     return std::move(b.p);
 }
 bool placeSetupWidget(Configuration &c, std::string_view id, Kind kind) {
-    bool first = true;
-    for (auto &p : c.layout.pages)
-        for (auto &w : p.widgets)
-            if (w.type == "rotator.full")
-                first = false;
-    std::string type = kind == Kind::Rotator ? (first ? "rotator.full" : "rotator.compact")
-                       : kind == Kind::Tuner ? "tuner.compact"
-                                             : "matrix.compact";
-    auto *spec = widgetSpec(type);
-    if (!spec)
-        return false;
+    const std::string type = kind == Kind::Rotator ? "rotator.full"
+                           : kind == Kind::Tuner ? "tuner.full" : "matrix.compact";
+    const auto &spec = *widgetSpec(type);
     for (unsigned page = 0; page < 16; ++page) {
         if (page >= c.layout.pages.size()) {
             Page p;
@@ -624,23 +626,21 @@ bool placeSetupWidget(Configuration &c, std::string_view id, Kind kind) {
             c.layout.pages.push_back(p);
         }
         auto &p = c.layout.pages[page];
-        if (p.cols < spec->minCols)
-            continue;
+        if (p.cols < spec.minCols) continue;
         for (;;) {
-            for (unsigned y = 0; y + spec->minRows <= p.rows; ++y)
-                for (unsigned x = 0; x + spec->minCols <= p.cols; ++x)
-                    if (!occupied(p, x, y, spec->minCols, spec->minRows)) {
-                        Widget w;
-                        w.id = std::string(id) + "-widget";
-                        w.type = type;
-                        w.device = id;
-                        w.col = x;
-                        w.row = y;
-                        w.cols = spec->minCols;
-                        w.rows = spec->minRows;
-                        p.widgets.push_back(std::move(w));
-                        return true;
-                    }
+            auto placement = defaultWidgetPlacement(p, spec);
+            if (placement) {
+                Widget w;
+                w.id = std::string(id) + "-widget";
+                w.type = type;
+                w.device = id;
+                w.col = placement->col;
+                w.row = placement->row;
+                w.cols = placement->cols;
+                w.rows = placement->rows;
+                p.widgets.push_back(std::move(w));
+                return true;
+            }
             if (p.rows >= 64)
                 break;
             p.rows = std::min(p.rows + 3, 64u);

@@ -72,7 +72,7 @@ WifiView::WifiView(Application &app, WifiService &service, bool welcome)
     display_ = lv_display_create(800, 480);
     lv_display_set_color_format(display_, LV_COLOR_FORMAT_RGB565);
     lv_display_set_buffers(display_, pixels_.data(), nullptr, pixels_.size() * 2,
-                           LV_DISPLAY_RENDER_MODE_FULL);
+                           LV_DISPLAY_RENDER_MODE_DIRECT);
     lv_display_set_flush_cb(
         display_, [](lv_display_t *d, const lv_area_t *, uint8_t *) { lv_display_flush_ready(d); });
     lv_display_set_default(display_);
@@ -570,7 +570,7 @@ void WifiView::render(Millis now) {
         lv_timer_handler();
     lv_refr_now(display_);
 }
-void WifiView::navigation(std::vector<uint16_t> &out, unsigned width, unsigned height) {
+void WifiView::navigation(std::span<uint16_t> out, unsigned width, unsigned height) {
     if (width == 800 && height >= 24) {
         std::copy_n(pixels_.data() + 456 * 800, 24 * 800, out.data() + (height - 24) * width);
         return;

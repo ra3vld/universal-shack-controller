@@ -32,6 +32,12 @@ struct Layout {
     std::vector<Page> pages{Page{}};
 };
 std::string validate(const Layout &);
+struct WidgetPlacement {
+    unsigned col, row, cols, rows;
+};
+// Place the default-sized widget in the first free rectangle, row then column.
+// Виджет стандартного размера занимает первое свободное место по строкам и столбцам.
+std::optional<WidgetPlacement> defaultWidgetPlacement(const Page &, const WidgetSpec &);
 struct Transform {
     Rect bounds, content;
     double sx = 1, sy = 1;
@@ -44,7 +50,7 @@ struct Transform {
 };
 class Viewport {
     const Page *page_ = nullptr;
-    double width_ = 800, height_ = 480;
+    double width_ = 800, height_ = 456;
     Point offset_{};
 
   public:
@@ -57,7 +63,10 @@ class Viewport {
     bool visible(const Widget &) const;
     const Widget *hit(Point) const;
     bool navigation(Point p) const {
-        return p.y >= height_ - 24;
+        return p.y >= height_;
+    }
+    unsigned contentHeight() const {
+        return unsigned(height_);
     }
     const Page &page() const {
         return *page_;

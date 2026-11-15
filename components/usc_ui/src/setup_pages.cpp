@@ -27,19 +27,20 @@ void SetupView::buildMqttPage() {
     title(tr("1 / MQTT", "1 / MQTT"));
     auto *content = list();
     button(content, 12, 12, 728, 48,
-           tr("Брокер: ", "Broker: ") + (mqttSettings_.host.empty() ? "..." : mqttSettings_.host),
-           10);
-    button(content, 12, 72, 350, 48, tr("Порт: ", "Port: ") + port_, 11);
-    button(content, 378, 72, 362, 48,
-           std::string("TLS: ") +
-               tr(mqttSettings_.tls ? "Да" : "Нет", mqttSettings_.tls ? "Yes" : "No"),
-           12, mqttSettings_.tls);
-    button(content, 12, 132, 728, 48, tr("Пользователь: ", "User: ") + mqttSettings_.user, 13);
-    button(content, 12, 192, 728, 48,
-           tr("Пароль: ", "Password: ") + (mqttSettings_.password.empty() ? "..." : "********"),
-           14);
+           tr("Брокер: ", "Broker: ") + (mqttSettings_.host.empty() ? "..." : mqttSettings_.host), 10);
+    button(content, 12, 72, 728, 48, tr("Порт: ", "Port: ") + port_, 11);
+    int y = 132;
+    binaryChoices(content, y, "TLS", mqttSettings_.tls, tr("Нет", "No"), tr("Да", "Yes"),
+        [this](bool value) {
+            if (mqttSettings_.tls != value) { mqttSettings_.tls = value; port_ = value ? "8883" : "1883"; }
+        });
+    button(content, 12, y, 728, 48, tr("Пользователь: ", "User: ") + mqttSettings_.user, 13);
+    y += 60;
+    button(content, 12, y, 728, 48,
+           tr("Пароль: ", "Password: ") + (mqttSettings_.password.empty() ? "..." : "********"), 14);
     footer(16, tr("Пропустить", "Skip"), 15, tr("Проверить соединение", "Test connection"));
 }
+
 void SetupView::buildMqttWaitPage() {
     title("MQTT");
     auto status = mqtt_.status();
@@ -74,19 +75,19 @@ void SetupView::buildBackendPage() {
                                          : tr("Антенны / подключение", "Antennas / connection"));
     auto *content = list();
     int y = 12;
-    auto choice = [&](const std::string &s, int id) {
-        button(content, 12, y, 728, 52, s, id);
+    auto choice = [&](const std::string &s, int id, bool selected = false) {
+        button(content, 12, y, 728, 52, s, id, selected);
         y += 64;
     };
     choice(tr("Поиск в сети", "Find on network"), options_.kind == Kind::Matrix ? 23 : 30);
     if (options_.kind == Kind::Matrix) {
-        choice(tr("Расширитель портов", "Port expander"), 34);
-        choice(tr("Реле на GPIO", "Relays on GPIO"), 35);
+        choice(tr("Расширитель портов", "Port expander"), 34, options_.backend == SetupBackend::Pcf8575 || options_.backend == SetupBackend::Pca9685 || options_.backend == SetupBackend::Shift595);
+        choice(tr("Реле на GPIO", "Relays on GPIO"), 35, options_.backend == SetupBackend::Gpio);
     } else {
-        choice(tr("Имитация", "Simulation"), 31);
-        choice(options_.kind == Kind::Rotator ? "Yaesu" : "LDG / UART", 32);
+        choice(tr("Имитация", "Simulation"), 31, options_.backend == SetupBackend::Simulation);
+        choice(options_.kind == Kind::Rotator ? "Yaesu" : "LDG / UART", 32, options_.backend == SetupBackend::Yaesu || options_.backend == SetupBackend::Ldg);
         if (options_.kind == Kind::Rotator)
-            choice("PWM", 33);
+            choice("PWM", 33, options_.backend == SetupBackend::SeparatePwm || options_.backend == SetupBackend::DirPwm || options_.backend == SetupBackend::Bts7960);
     }
     footer(7, tr("Назад", "Back"), 0, "");
 }
@@ -96,13 +97,13 @@ void SetupView::buildPwmPage() {
     auto *content = list();
     if (page_ == Page::Pwm) {
         button(content, 12, 12, 728, 60,
-               tr("Два направления + PWM скорости", "Two directions + speed PWM"), 36);
-        button(content, 12, 90, 728, 60, "DIR + PWM", 37);
-        button(content, 12, 168, 728, 60, "BTS7960 / RPWM + LPWM + ENABLE", 38);
+               tr("Два направления + PWM скорости", "Two directions + speed PWM"), 36, options_.backend == SetupBackend::SeparatePwm);
+        button(content, 12, 90, 728, 60, "DIR + PWM", 37, options_.backend == SetupBackend::DirPwm);
+        button(content, 12, 168, 728, 60, "BTS7960 / RPWM + LPWM + ENABLE", 38, options_.backend == SetupBackend::Bts7960);
     } else {
-        button(content, 12, 12, 728, 60, "PCF8575", 39);
-        button(content, 12, 90, 728, 60, "PCA9685", 40);
-        button(content, 12, 168, 728, 60, "74HC595", 41);
+        button(content, 12, 12, 728, 60, "PCF8575", 39, options_.backend == SetupBackend::Pcf8575);
+        button(content, 12, 90, 728, 60, "PCA9685", 40, options_.backend == SetupBackend::Pca9685);
+        button(content, 12, 168, 728, 60, "74HC595", 41, options_.backend == SetupBackend::Shift595);
     }
     footer(45, tr("Назад", "Back"), 0, "");
 }
@@ -110,50 +111,65 @@ void SetupView::buildParametersPage() {
     title(tr("Параметры устройства", "Device options"));
     auto *content = list();
     int y = 12;
-    auto row = [&](const std::string &s, int id) {
-        button(content, 12, y, 728, 50, s, id);
-        y += 62;
+    auto row = [&](const std::string &text, int id) {
+        button(content, 12, y, 728, 50, text, id); y += 62;
     };
     row(tr("Имя: ", "Name: ") + (options_.label.empty() ? "..." : options_.label), 46);
     if (options_.kind == Kind::Rotator) {
-        row(options_.backend == SetupBackend::Yaesu
-                ? (options_.axes == 2 ? "G5500 / AZ + EL" : "G800 / AZ")
-                : (options_.axes == 2 ? "AZ + EL" : "AZ"),
-            47);
+        for (unsigned axes : {2u, 1u})
+            choice(content, y, options_.backend == SetupBackend::Yaesu
+                       ? (axes == 2 ? "G5500 / AZ + EL" : "G800 / AZ")
+                       : (axes == 2 ? "AZ + EL" : "AZ"), options_.axes == axes,
+                   [this, axes] { options_.axes = axes; });
         if (options_.backend == SetupBackend::SeparatePwm ||
             options_.backend == SetupBackend::DirPwm || options_.backend == SetupBackend::Bts7960) {
-            row(std::string("PWM: ") + (options_.pwmExpander ? "PCA9685" : "GPIO / LEDC"), 57);
+            binaryChoices(content, y, "PWM", options_.pwmExpander, "GPIO / LEDC", "PCA9685",
+                [this](bool value) {
+                    if (options_.pwmExpander != value) { options_.pwmExpander = value; address_ = value ? "64" : "0"; }
+                });
             if (options_.pwmExpander)
                 row(tr("Адрес I2C (dec): ", "I2C address (dec): ") + address_, 51);
         }
     }
     if (options_.kind == Kind::Matrix) {
-        button(content, 12, y, 100, 50, "-", 48);
-        label(content, 140, y + 10, 450,
-              tr("Антенн: ", "Antennas: ") + std::to_string(options_.antennas), 22);
-        button(content, 640, y, 100, 50, "+", 49);
-        y += 62;
-        row(tr("Активный уровень реле: ", "Relay active level: ") +
-                (options_.activeLow ? "LOW" : "HIGH"),
-            50);
+        const auto name = tr("Антенн", "Antennas");
+        auto *value = label(content, 12, y, 728, name + ": " + std::to_string(options_.antennas), 22);
+        auto *slider = lv_slider_create(content);
+        lv_obj_set_pos(slider, 26, y + 48);
+        lv_obj_set_size(slider, 700, 16);
+        lv_slider_set_range(slider, 1, 32);
+        lv_slider_set_value(slider, options_.antennas, LV_ANIM_OFF);
+        lv_obj_set_style_bg_color(slider, lv_color_hex(accent), LV_PART_INDICATOR);
+        lv_obj_set_style_bg_color(slider, lv_color_hex(accent), LV_PART_KNOB);
+        auto action = std::make_unique<Action>(Action{this, 0, [this, slider, value, name] {
+            options_.antennas = lv_slider_get_value(slider);
+            error_.clear();
+            lv_label_set_text(value, (name + ": " + std::to_string(options_.antennas)).c_str());
+        }});
+        lv_obj_add_event_cb(slider, [](lv_event_t *e) {
+            static_cast<Action *>(lv_event_get_user_data(e))->choose();
+        }, LV_EVENT_VALUE_CHANGED, action.get());
+        actions_.push_back(std::move(action));
+        label(content, 12, y + 73, 70, "1", 18, muted);
+        auto *maximum = label(content, 670, y + 73, 70, "32", 18, muted);
+        lv_obj_set_style_text_align(maximum, LV_TEXT_ALIGN_RIGHT, 0);
+        y += 108;
+        binaryChoices(content, y, tr("Активный уровень реле", "Relay active level"),
+                      options_.activeLow, "HIGH", "LOW", [this](bool value) { options_.activeLow = value; });
         if (options_.backend == SetupBackend::Pcf8575 || options_.backend == SetupBackend::Pca9685)
             row(tr("Адрес I2C (dec): ", "I2C address (dec): ") + address_, 51);
-        row(std::string("PTT: ") +
-                tr(options_.ptt ? "Подключить" : "Нет", options_.ptt ? "Connected" : "None"),
-            52);
-        row(std::string("TX inhibit: ") + tr(options_.inhibit ? "Подключить" : "Нет",
-                                             options_.inhibit ? "Connected" : "None"),
-            53);
-        row(std::string("TCI: ") +
-                tr(options_.tci ? "Подключить" : "Нет", options_.tci ? "Connected" : "None"),
-            54);
+        binaryChoices(content, y, "PTT", options_.ptt, tr("Нет", "None"), tr("Подключить", "Connected"),
+                      [this](bool value) { options_.ptt = value; });
+        binaryChoices(content, y, "TX inhibit", options_.inhibit, tr("Нет", "None"), tr("Подключить", "Connected"),
+                      [this](bool value) { options_.inhibit = value; });
+        binaryChoices(content, y, "TCI", options_.tci, tr("Нет", "None"), tr("Подключить", "Connected"),
+                      [this](bool value) { options_.tci = value; });
         if (options_.tci)
-            row(tr("Адрес TCI: ", "TCI address: ") +
-                    (options_.tciUri.empty() ? "ws://..." : options_.tciUri),
-                55);
+            row(tr("Адрес TCI: ", "TCI address: ") + (options_.tciUri.empty() ? "ws://..." : options_.tciUri), 55);
     }
     footer(45, tr("Назад", "Back"), 56, tr("Подключение", "Wiring"));
 }
+
 void SetupView::buildSearchPage() {
     title(tr("Поиск устройств", "Find devices"));
     button(root_, 24, 68, 350, 44, "UDP", 60, transport_ == SearchTransport::Udp);
@@ -190,11 +206,17 @@ void SetupView::buildRemotePage() {
     title(tr("Сетевое устройство", "Network device"));
     auto *content = list();
     int y = 12;
-    auto row = [&](const std::string &s, int id) {
-        button(content, 12, y, 728, 50, s, id);
-        y += 62;
+    auto row = [&](const std::string &text, int id) {
+        button(content, 12, y, 728, 50, text, id); y += 62;
     };
-    row(tr("Протокол: ", "Protocol: ") + remote_.protocol, 64);
+    for (std::string protocol : {options_.kind == Kind::Rotator ? "g5500" : "ldg", "usc"})
+        choice(content, y, tr("Протокол: ", "Protocol: ") + protocol, remote_.protocol == protocol,
+            [this, protocol] {
+                if (remote_.protocol != protocol) {
+                    remote_.protocol = protocol;
+                    remotePort_ = protocol == "usc" ? "4535" : protocol == "g5500" ? "4534" : "80";
+                }
+            });
     if (transport_ == SearchTransport::Udp) {
         row(tr("Адрес: ", "Host: ") + (remote_.host.empty() ? "..." : remote_.host), 65);
         row(tr("Порт: ", "Port: ") + remotePort_, 66);
@@ -210,15 +232,15 @@ void SetupView::buildRemotePage() {
         if (transport_ == SearchTransport::Mqtt)
             row("Topic: " + (remote_.topic.empty() ? "ldg/tuner/..." : remote_.topic), 70);
         else {
-            row(std::string("HTTPS: ") +
-                    tr(remote_.https ? "Да" : "Нет", remote_.https ? "Yes" : "No"),
-                75);
+            binaryChoices(content, y, "HTTPS", remote_.https, tr("Нет", "No"), tr("Да", "Yes"),
+                          [this](bool value) { remote_.https = value; });
             row(tr("Пользователь: ", "User: ") + user_, 71);
             row(tr("Пароль: ", "Password: ") + (password_.empty() ? "..." : "********"), 72);
         }
     }
     footer(74, tr("Назад", "Back"), 73, tr("Добавить", "Add"));
 }
+
 void SetupView::buildPinoutPage() {
     title(tr("Подключение / логика 3.3В", "Wiring / 3.3V logic"));
     connector();
@@ -338,74 +360,103 @@ void SetupView::buildControlsPage() {
 void SetupView::buildInputOptionsPage() {
     title(tr("Органы ввода / ", "Controls / ") + inputTarget_);
     auto *content = list();
-    button(content, 12, 12, 728, 50,
-           tr("Кнопки: ", "Buttons: ") +
-               std::string(tr(buttons_ ? "Да" : "Нет", buttons_ ? "Yes" : "No")),
-           90, buttons_);
+    int y = 12;
+    binaryChoices(content, y, tr("Кнопки", "Buttons"), buttons_, tr("Нет", "No"), tr("Да", "Yes"),
+                  [this](bool value) { buttons_ = value; });
     bool rotor = false;
     for (auto d : coordinator_.draft().devices.as<JsonArrayConst>())
-        if (inputTarget_ == (d["id"] | ""))
-            rotor = std::string_view(d["kind"] | "") == "rotator";
-    auto *j = button(content, 12, 74, 728, 50,
-                     tr("Джойстик: ", "Joystick: ") +
-                         std::string(tr(joystick_ ? "Да" : "Нет", joystick_ ? "Yes" : "No")),
-                     91, joystick_);
-    if (!rotor)
-        lv_obj_add_state(j, LV_STATE_DISABLED);
-    button(content, 12, 136, 728, 50,
-           tr("Кнопка джойстика STOP: ", "Joystick STOP button: ") +
-               std::string(tr(joystickButton_ ? "Да" : "Нет", joystickButton_ ? "Yes" : "No")),
-           92, joystickButton_);
-    button(content, 12, 198, 728, 50,
-           tr("Входы кнопок: ", "Button inputs: ") + (buttonIo_.empty()       ? "GPIO"
-                                                      : buttonIo_ == "newpcf" ? "PCF8575 (new)"
-                                                                              : buttonIo_),
-           93);
+        if (inputTarget_ == (d["id"] | "")) rotor = std::string_view(d["kind"] | "") == "rotator";
+    binaryChoices(content, y, tr("Джойстик", "Joystick"), joystick_, tr("Нет", "No"), tr("Да", "Yes"),
+                  [this](bool value) { joystick_ = value; }, rotor);
+    binaryChoices(content, y, tr("Кнопка джойстика STOP", "Joystick STOP button"), joystickButton_,
+                  tr("Нет", "No"), tr("Да", "Yes"), [this](bool value) { joystickButton_ = value; });
+    choice(content, y, tr("Входы кнопок: GPIO", "Button inputs: GPIO"), buttonIo_.empty(),
+           [this] { buttonIo_.clear(); });
+    for (auto io : coordinator_.draft().hardware["io"].as<JsonArrayConst>()) {
+        if (std::string_view(io["driver"] | "") != "pcf8575") continue;
+        std::string id = io["id"] | "";
+        choice(content, y, tr("Входы кнопок: ", "Button inputs: ") + id, buttonIo_ == id,
+               [this, id] { buttonIo_ = id; });
+    }
+    choice(content, y, tr("Входы кнопок: PCF8575 (новый)", "Button inputs: PCF8575 (new)"),
+           buttonIo_ == "newpcf", [this] { buttonIo_ = "newpcf"; });
     footer(6, tr("Назад", "Back"), 94, tr("Подключение", "Wiring"));
 }
+
 void SetupView::buildButtonActionsPage() {
     title(tr("Действия и оси", "Actions and axes"));
     auto *content = list();
     int y = 12;
-    for (auto p : proposal_.config.controls.as<JsonArrayConst>())
+    for (auto p : proposal_.config.controls.as<JsonArray>())
         if (proposal_.id == (p["id"] | "")) {
             unsigned i = 0;
-            for (auto b : p["buttons"].as<JsonArrayConst>()) {
-                button(content, 12, y, 420, 48,
-                       tr("Кнопка ", "Button ") + std::to_string(i + 1) + ": " +
-                           std::string(b["action"] | ""),
-                       200 + i);
-                button(content, 448, y, 138, 48, "# " + std::to_string((b["index"] | 0) + 1),
-                       300 + i);
-                button(content, 600, y, 140, 48, "IN " + std::to_string((b["input"] | 0) + 1),
-                       400 + i);
-                y += 60;
-                ++i;
+            for (auto b : p["buttons"].as<JsonArray>()) {
+                const auto prefix = tr("Кнопка ", "Button ") + std::to_string(++i);
+                const std::string current = b["action"] | "";
+                for (const auto &action : buttonActions(proposal_.config, inputTarget_))
+                    choice(content, y, prefix + ": " + action, current == action,
+                           [b, action] {
+                               if (action != (b["action"] | "")) { b["action"] = action; b["index"] = 0; }
+                           });
+                const auto values = buttonValues(proposal_.config, inputTarget_, current);
+                if (values > 1)
+                    numberChoices(content, y, prefix + tr(" / параметр", " / value"), (b["index"] | 0u) + 1, values,
+                                  [b](unsigned value) { b["index"] = value - 1; });
+                const auto inputs = buttonValues(proposal_.config, inputTarget_, current, true);
+                if (inputs > 1)
+                    numberChoices(content, y, prefix + tr(" / вход", " / input"), (b["input"] | 0u) + 1, inputs,
+                                  [b](unsigned value) { b["input"] = value - 1; });
+                y += 12;
             }
             if (!p["joystick"].isNull()) {
-                auto j = p["joystick"];
-                button(content, 12, y, 728, 48,
-                       tr("Инверсия X: ", "Invert X: ") +
-                           std::string((j["invertX"] | false) ? "ON" : "OFF"),
-                       96);
-                y += 60;
-                button(content, 12, y, 728, 48,
-                       tr("Инверсия Y: ", "Invert Y: ") +
-                           std::string((j["invertY"] | false) ? "ON" : "OFF"),
-                       97);
-                y += 60;
+                auto j = p["joystick"].as<JsonVariant>();
+                binaryChoices(content, y, tr("Инверсия X", "Invert X"), j["invertX"] | false, "OFF", "ON",
+                              [j](bool value) { j["invertX"] = value; });
+                binaryChoices(content, y, tr("Инверсия Y", "Invert Y"), j["invertY"] | false, "OFF", "ON",
+                              [j](bool value) { j["invertY"] = value; });
                 if (!j["y"].isNull())
-                    button(content, 12, y, 728, 48,
-                           (j["swap"] | false) ? "X -> EL / Y -> AZ" : "X -> AZ / Y -> EL", 98);
+                    binaryChoices(content, y, tr("Оси", "Axes"), j["swap"] | false,
+                                  "X -> AZ / Y -> EL", "X -> EL / Y -> AZ",
+                                  [j](bool value) { j["swap"] = value; });
             }
         }
     footer(83, tr("Назад", "Back"), 0, "");
 }
+
 void SetupView::buildPlaceholderPage() {
     title(tr("Будет добавлено", "Coming later"));
     label(root_, 40, 140, 710,
           tr("Этот модуль пока в разработке.", "This module is under development."), 36, muted);
     footer(80, tr("Назад", "Back"), 0, "");
+}
+void SetupView::buildRemoveDevicesPage() {
+    title(tr("Удаление устройства", "Remove a device"));
+    auto *content = list();
+    int y = 12;
+    for (auto device : coordinator_.draft().devices.as<JsonArrayConst>()) {
+        std::string id = device["id"] | "";
+        choice(content, y, std::string(device["label"] | "") + " [" + id + "]", false,
+               [this, id] { removeTarget_ = id; page(Page::RemoveConfirm); });
+    }
+    if (!coordinator_.draft().devices.size())
+        label(content, 12, 20, 720, tr("Нет устройств", "No devices"));
+    footer(112, tr("Назад", "Back"), 0, "");
+}
+void SetupView::buildRemoveConfirmPage() {
+    title(tr("Удалить устройство?", "Remove device?"));
+    std::string labelText = removeTarget_;
+    for (auto device : coordinator_.draft().devices.as<JsonArrayConst>())
+        if (removeTarget_ == (device["id"] | ""))
+            labelText = std::string(device["label"] | "") + " [" + removeTarget_ + "]";
+    auto *selected = label(root_, 35, 110, 730, labelText, 36, accent);
+    lv_obj_set_height(selected, 84);
+    lv_label_set_long_mode(selected, LV_LABEL_LONG_DOT);
+    label(root_, 35, 215, 730,
+          tr("Связанные виджеты, кнопки и правила будут удалены. Общие ресурсы других "
+             "устройств сохранятся.",
+             "Linked widgets, controls and rules will be removed. Resources shared with "
+             "other devices will be kept."), 22);
+    footer(113, tr("Назад", "Back"), 111, tr("Удалить", "Remove"));
 }
 void SetupView::buildRestartPage() {
     title(tr("Настройки сохранены", "Settings saved"));
@@ -426,8 +477,10 @@ void SetupView::buildKeyboardPage() {
                     lv_textarea_get_text(static_cast<lv_obj_t *>(lv_event_get_target(e)));
         },
         LV_EVENT_VALUE_CHANGED, this);
-    if (secret_)
-        button(root_, 24, 158, 320, 42, tr("Показать / скрыть", "Show / hide"), 101);
+    if (secret_) {
+        button(root_, 24, 158, 150, 42, tr("Показать", "Show"), 101, showSecret_);
+        button(root_, 190, 158, 150, 42, tr("Скрыть", "Hide"), 102, !showSecret_);
+    }
     auto *kb = formKeyboard(root_, textarea_, numeric_);
     lv_obj_add_event_cb(
         kb, [](lv_event_t *e) { static_cast<SetupView *>(lv_event_get_user_data(e))->action(100); },

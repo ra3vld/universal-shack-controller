@@ -62,12 +62,12 @@ bool Application::install(Millis now, std::string &error) {
     return true;
 }
 bool Application::restartRequired() const {
-    return !factory_.liveReconfigure() &&
+    return !factory_.liveReconfigure(config()) &&
            (config().devices != bootDevices_ || config().hardware != bootHardware_ ||
             config().network != bootNetwork_ || config().controls != bootControls_);
 }
 bool Application::restore(Millis now, std::string &error) {
-    if (factory_.liveReconfigure())
+    if (factory_.liveReconfigure(config()))
         return install(now, error);
     // Board resources and network-owned UARTs stay bound to the boot configuration.
     if (beforeChange_)
@@ -101,13 +101,18 @@ bool Application::saveSetup(Configuration next, uint32_t expectedRevision, Milli
         beforeChange_(now);
     if (store_.stage(std::move(next), expectedRevision, error) != Result::Success)
         return false;
-    if (store_.confirm(config().revision, error) != Result::Success) {
-        std::string ignored;
-        store_.rollback(ignored);
+    const bool live = factory_.liveReconfigure(config());
+    if (live && !install(now, error)) {
+        std::string recovery;
+        if (store_.rollback(recovery) != Result::Success || !install(now, recovery)) fault_ = recovery;
         return false;
     }
-    if (factory_.liveReconfigure())
-        return install(now, error);
+    if (store_.confirm(config().revision, error) != Result::Success) {
+        std::string recovery;
+        if (store_.rollback(recovery) != Result::Success || (live && !install(now, recovery)))
+            fault_ = recovery;
+        return false;
+    }
     restartRequested_ = restartRequired();
     return true;
 }
@@ -163,6 +168,7 @@ bool Application::saveWifi(const WifiSettings &settings, uint32_t expectedRevisi
     }
     // Only station Wi-Fi has already changed live; other boot bindings stay pending.
     encodeWifi(bootNetwork_.as<JsonVariant>(), settings);
+    factory_.wifiApplied(settings);
     return true;
 }
 void Application::tick(Millis now) {
@@ -244,6 +250,21 @@ HttpResponse Application::request(std::string_view method, std::string_view path
         out["detail"] = r.detail;
         return {status(r.result), json(out)};
     }
+    if (path == "/api/v1/config/preview-remove-device") {
+        if (!d["expectedRevision"].is<uint32_t>())
+            return error(400, "expected_revision_required");
+        if (d["expectedRevision"].as<uint32_t>() != config().revision)
+            return error(409, "config_conflict");
+        Configuration next = config();
+        std::string why, bytes;
+        if (!d["config"].isNull()) {
+            serializeJson(d["config"], bytes);
+            if (!decodeConfig(bytes, next, why)) return error(400, why);
+        }
+        if (!removeDevice(next, d["device"] | "", why))
+            return error(why == "device_not_found" ? 404 : 400, why);
+        return {200, encodeConfig(next, false)};
+    }
     if (path == "/api/v1/config/stage") {
         if (!d["expectedRevision"].is<uint32_t>())
             return error(400, "expected_revision_required");
@@ -266,15 +287,15 @@ HttpResponse Application::request(std::string_view method, std::string_view path
         why = factory_.validate(next);
         if (!why.empty())
             return error(400, why);
-        bool devicesChanged =
-            next.devices != config().devices || next.hardware != config().hardware;
+        bool devicesChanged = next.devices != config().devices || next.hardware != config().hardware ||
+                              next.controls != config().controls;
         if (beforeChange_)
             beforeChange_(now);
         auto result = store_.stage(std::move(next), d["expectedRevision"], why);
         if (result != Result::Success)
             return error(status(result), why.empty() ? name(result) : why);
         trialAt_ = now;
-        if (devicesChanged && factory_.liveReconfigure() && !install(now, why)) {
+        if (devicesChanged && factory_.liveReconfigure(config()) && !install(now, why)) {
             fault_ = why;
             std::string recovery;
             store_.rollback(recovery);

@@ -1,4 +1,4 @@
-set(ui_sources src/frame.cpp src/screen.cpp src/wifi_view.cpp src/setup_view.cpp src/setup_pages.cpp src/native_form.cpp src/setup_font.cpp src/display_fonts.cpp ../rotator_core/upstream/panel_ui.cpp ../rotator_core/upstream/panel_ui_ota.cpp ../rotator_core/upstream/panel_fonts.cpp)
+set(ui_sources src/frame.cpp src/screen.cpp src/wifi_view.cpp src/setup_view.cpp src/setup_pages.cpp src/native_form.cpp src/setup_font.cpp src/display_fonts.cpp src/widget_fonts.cpp ../rotator_core/upstream/panel_ui.cpp ../rotator_core/upstream/panel_ui_ota.cpp ../rotator_core/upstream/panel_fonts.cpp)
 file(GLOB old_fonts ../rotator_core/upstream/crowpanel_font*.cpp)
 if(USC_HOST)
   add_library(usc_ui STATIC ${ui_sources} ${old_fonts})

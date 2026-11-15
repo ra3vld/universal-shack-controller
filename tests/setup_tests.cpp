@@ -152,6 +152,30 @@ void templates() {
     auto tooMany = proposeDevice(p.config, rotor, board);
     assert(!tooMany.error.empty());
 }
+void defaultWidgets() {
+    for (auto kind : {Kind::Rotator, Kind::Tuner}) {
+        auto c = emptyConfig();
+        c.layout.pages[0].cols = 5; c.layout.pages[0].rows = 3;
+        const unsigned size = kind == Kind::Rotator ? 3 : 2;
+        assert(placeSetupWidget(c, "first", kind));
+        const auto w = c.layout.pages[0].widgets.back();
+        assert(w.type == (kind == Kind::Rotator ? "rotator.full" : "tuner.full"));
+        assert(w.col == 0 && w.row == 0 && w.cols == size && w.rows == size);
+        assert(placeSetupWidget(c, "second", kind));
+        const auto &other = c.layout.pages[0].widgets.back();
+        assert(other.type == w.type && other.cols == size && other.rows == size);
+        assert(other.col == (kind == Kind::Rotator ? 0u : 2u));
+        assert(other.row == (kind == Kind::Rotator ? 3u : 0u));
+        auto narrow = emptyConfig();
+        narrow.layout.pages[0].cols = 5; narrow.layout.pages[0].rows = 3;
+        narrow.layout.pages[0].widgets = {{"used", "rotator.full", "existing", 0, 0, 3, 3}};
+        assert(placeSetupWidget(narrow, "next", kind));
+        const auto &next = narrow.layout.pages[0].widgets.back();
+        assert(next.type == w.type && next.cols == size && next.rows == size);
+        assert(next.col == (kind == Kind::Rotator ? 0u : 3u));
+        assert(next.row == (kind == Kind::Rotator ? 3u : 0u));
+    }
+}
 void layoutAndPersistence() {
     Store store;
     SetupPreviewFactory factory;
@@ -169,6 +193,12 @@ void layoutAndPersistence() {
         assert(setup.accept(proposeDevice(setup.draft(), o, jc4880p4Profile()), error));
     }
     assert(setup.draft().layout.pages[0].widgets[0].type == "rotator.full");
+    for (const auto &w : setup.draft().layout.pages[0].widgets) {
+        const unsigned size = w.type == "rotator.full" ? 3 : 2;
+        assert(w.cols == size && w.rows == size);
+        assert(w.type == (w.device == setup.draft().layout.pages[0].widgets[0].device
+                          ? "rotator.full" : "tuner.full"));
+    }
     assert(setup.draft().layout.pages[0].rows > 3);
     assert(setup.draft().layout.pages[0].viewportRows == 3);
     assert(setup.finish(1, error));
@@ -343,8 +373,8 @@ struct Ui {
     PreviewDiscovery discovery;
     std::unique_ptr<Screen> screen;
     Millis now = 1;
-    Ui() {
-        store.values["good"] = encodeConfig(emptyConfig());
+    explicit Ui(const Configuration &initial = emptyConfig()) {
+        store.values["good"] = encodeConfig(initial);
         std::string error;
         assert(app.begin(0, error));
         screen = std::make_unique<Screen>(app);
@@ -382,6 +412,8 @@ struct Ui {
             std::cerr << "Missing: " << text << "\n";
             assert(o);
         }
+        lv_obj_scroll_to_view_recursive(lv_obj_get_parent(o), LV_ANIM_OFF);
+        render();
         lv_area_t a;
         lv_obj_get_coords(o, &a);
         point((a.x1 + a.x2) / 2., (a.y1 + a.y2) / 2.);
@@ -416,6 +448,29 @@ struct Ui {
                 f.put(char(b));
     }
 };
+static void pinFrame(Ui &ui, int gpio) {
+    const auto &profile = jc4880p4Profile();
+    const auto pin = std::find_if(profile.connector.begin(), profile.connector.end(),
+                                  [&](const auto &p) { return p.gpio == gpio; });
+    assert(pin != profile.connector.end());
+    auto *text = find(ui.view().root(), [&](auto *o) {
+        return lv_obj_check_type(o, &lv_label_class) && std::string_view(pin->label) == lv_label_get_text(o);
+    });
+    assert(text);
+    const int x = pin->contact % 2 ? 590 : 625;
+    const int y = 98 + ((pin->contact - 1) / 2) * 22;
+    lv_area_t label; lv_obj_get_coords(text, &label);
+    auto *frame = find(ui.view().root(), [&](auto *o) {
+        if (lv_obj_get_style_border_width(o, LV_PART_MAIN) != 2 ||
+            lv_obj_get_style_bg_opa(o, LV_PART_MAIN) != LV_OPA_TRANSP) return false;
+        lv_area_t area; lv_obj_get_coords(o, &area);
+        return area.x1 < std::min(x, int(label.x1)) && area.x2 > std::max(x+21, int(label.x2)) &&
+               area.y1 < std::min(y, int(label.y1)) && area.y2 > std::max(y+19, int(label.y2));
+    });
+    assert(frame && !lv_obj_is_clickable(frame));
+    assert(lv_color_to_u32(lv_obj_get_style_border_color(frame, LV_PART_MAIN)) ==
+           lv_color_to_u32(lv_color_hex(0x60debd)));
+}
 void ui() {
     Ui u;
     assert(u.view().currentPage() == SetupView::Page::Mqtt);
@@ -463,17 +518,203 @@ void ui() {
     matrix.click("Реле на GPIO");
     matrix.capture("09-matrix-options");
     matrix.click("Подключение");
+    pinFrame(matrix, 28);
     matrix.capture("10-jp1");
     matrix.click("Изменить назначение");
     matrix.capture("11-free-pins");
     matrix.click("JP1 19 / GPIO32");
+    pinFrame(matrix, 32);
     matrix.capture("12-jp1-remapped");
+    matrix.click("Изменить назначение");
+    matrix.click("JP1 8 / GPIO33");
+    pinFrame(matrix, 33);
+    matrix.capture("12b-jp1-right");
+    matrix.click("Изменить назначение");
+    matrix.click("JP1 19 / GPIO32");
     matrix.click("Добавить");
     matrix.click("Продолжить");
     matrix.click("Завершить");
     valid(matrix.app.config());
     assert((matrix.app.config().hardware["io"][0]["pins"][0] | 0) == 32);
 }
+static lv_obj_t *caption(Ui &ui, std::string_view text) {
+    auto *o = find(ui.view().root(), [&](auto *v) {
+        return lv_obj_check_type(v, &lv_label_class) && text == lv_label_get_text(v);
+    });
+    assert(o); return o;
+}
+static bool selected(Ui &ui, std::string_view text) {
+    return lv_color_to_u32(lv_obj_get_style_bg_color(lv_obj_get_parent(caption(ui, text)), LV_PART_MAIN)) == lv_color_to_u32(lv_color_hex(0x60debd));
+}
+static void setAntennas(Ui &ui, unsigned count) {
+    auto *slider = find(ui.view().root(), [](auto *o) {
+        return lv_obj_check_type(o, &lv_slider_class);
+    });
+    assert(slider && lv_slider_get_min_value(slider) == 1 && lv_slider_get_max_value(slider) == 32);
+    lv_slider_set_value(slider, count, LV_ANIM_OFF);
+    lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, nullptr);
+    ui.render();
+    caption(ui, "Антенн: " + std::to_string(count));
+}
+void secondSwitchUi() {
+    auto initial = emptyConfig();
+    initial.layout.pages[0].cols = 5;
+    initial.layout.pages[0].rows = 6;
+    DeviceOptions tuner;
+    tuner.kind = Kind::Tuner;
+    tuner.backend = SetupBackend::Ldg;
+    auto t = proposeDevice(initial, tuner, jc4880p4Profile());
+    assert(t.error.empty());
+    initial = std::move(t.config);
+    assert(placeSetupWidget(initial, t.id, Kind::Tuner));
+    DeviceOptions first;
+    first.kind = Kind::Matrix;
+    first.backend = SetupBackend::Gpio;
+    first.antennas = 2;
+    auto p = proposeDevice(initial, first, jc4880p4Profile());
+    assert(p.error.empty());
+    initial = std::move(p.config);
+    assert(placeSetupWidget(initial, p.id, Kind::Matrix));
+    initial.setup["completed"] = true;
+    valid(initial);
+    for (const char *backend : {"Реле на GPIO", "PCF8575", "PCA9685", "74HC595"}) {
+        std::cout << "Second switch: " << backend << std::endl;
+        Ui ui(initial);
+        ui.view().addDevice();
+        ui.render();
+        ui.click("Переключатель антенн");
+        if (std::string_view(backend) != "Реле на GPIO")
+            ui.click("Расширитель портов");
+        ui.click(backend);
+        assert(ui.view().currentPage() == SetupView::Page::Parameters);
+        for (unsigned count : {1u, 32u, 4u, 2u})
+            setAntennas(ui, count);
+        ui.click("Активный уровень реле: LOW");
+        ui.click("Активный уровень реле: HIGH");
+        ui.click("TCI: Подключить");
+        ui.click("TCI: Нет");
+        ui.click("Подключение");
+        assert(ui.view().currentPage() == SetupView::Page::Pinout);
+        ui.click("Добавить");
+        ui.click("Продолжить");
+        ui.click("Завершить");
+        assert(ui.view().currentPage() == SetupView::Page::Hidden);
+        assert(ui.app.config().devices.size() == 3);
+        assert(ui.app.config().devices[0] == initial.devices[0]);
+        assert(ui.app.config().devices[1] == initial.devices[1]);
+        assert((ui.app.config().devices[2]["matrix"]["antennas"] | 0) == 2);
+        assert(!ui.app.restartRequested());
+        valid(ui.app.config());
+        SetupPreviewFactory factory;
+        Application reboot(ui.store, factory, 2);
+        std::string error;
+        assert(reboot.begin(0, error));
+        assert(reboot.config().devices == ui.app.config().devices);
+    }
+}
+void choiceLists() {
+    Ui rotor;
+    rotor.click("Пропустить");rotor.click("Поворотка");rotor.click("Yaesu");
+    assert(selected(rotor, "G5500 / AZ + EL") && !selected(rotor, "G800 / AZ"));
+    rotor.capture("25-model-g5500");
+    rotor.click("G800 / AZ");
+    assert(selected(rotor, "G800 / AZ") && !selected(rotor, "G5500 / AZ + EL"));
+    rotor.click("G800 / AZ"); // Re-selecting never advances to another variant.
+    assert(selected(rotor, "G800 / AZ"));
+    rotor.capture("26-model-g800");
+    rotor.click("Подключение");rotor.click("Добавить");rotor.click("Продолжить");rotor.click("Завершить");
+    assert(rotor.app.config().devices[0]["axes"].size() == 1);
+
+    Ui pwmUi;
+    pwmUi.click("Пропустить");pwmUi.click("Поворотка");pwmUi.click("PWM");pwmUi.click("DIR + PWM");
+    assert(selected(pwmUi, "PWM: GPIO / LEDC") && !selected(pwmUi, "PWM: PCA9685"));
+    pwmUi.click("PWM: PCA9685");
+    assert(selected(pwmUi, "PWM: PCA9685") && !selected(pwmUi, "PWM: GPIO / LEDC"));
+    pwmUi.click("Адрес I2C (dec): 64");
+    auto *area = find(pwmUi.view().root(), [](auto *o) { return lv_obj_check_type(o, &lv_textarea_class); });
+    assert(area);lv_textarea_set_text(area,"65");pwmUi.click("Готово");
+    pwmUi.click("PWM: PCA9685");caption(pwmUi, "Адрес I2C (dec): 65");
+    pwmUi.capture("27-pwm-choices");
+
+    Ui matrix;
+    matrix.click("Пропустить");matrix.click("Переключатель антенн");matrix.click("Реле на GPIO");
+    caption(matrix,"Антенн: 4");
+    matrix.capture("28a-antenna-slider");
+    auto *slider = find(matrix.view().root(), [](auto *o) { return lv_obj_check_type(o, &lv_slider_class); });
+    assert(slider && lv_slider_get_value(slider) == 4);
+    lv_area_t sliderArea; lv_obj_get_coords(slider, &sliderArea);
+    for (unsigned count : {1u, 32u, 2u}) {
+        matrix.point(sliderArea.x1 + std::lround((sliderArea.x2-sliderArea.x1)*double(count-1)/31), (sliderArea.y1+sliderArea.y2)/2.);
+        assert(lv_slider_get_value(slider) == int(count));
+        caption(matrix, "Антенн: " + std::to_string(count));
+    }
+    assert(selected(matrix,"Активный уровень реле: HIGH"));
+    matrix.click("Активный уровень реле: LOW");matrix.click("Активный уровень реле: LOW");
+    assert(selected(matrix,"Активный уровень реле: LOW"));
+    matrix.click("PTT: Подключить");
+    assert(selected(matrix,"PTT: Подключить") && !selected(matrix,"PTT: Нет"));
+    lv_area_t position;lv_obj_get_coords(caption(matrix,"PTT: Подключить"),&position);
+    assert(position.y1>=80 && position.y2<390); // Selection retains the scrolled position.
+    matrix.capture("28-matrix-interlocks");
+    matrix.click("TX inhibit: Подключить");assert(selected(matrix,"TX inhibit: Подключить"));
+    matrix.click("TCI: Подключить");caption(matrix,"Адрес TCI: ws://...");
+    matrix.click("TCI: Нет");assert(selected(matrix,"TCI: Нет"));
+    matrix.click("Подключение");matrix.click("Добавить");matrix.click("Продолжить");matrix.click("Завершить");
+    auto cfg=matrix.app.config().devices[0]["matrix"];
+    assert((cfg["antennas"]|0)==2 && (cfg["requirePtt"]|false) && (cfg["useInhibit"]|false));
+    assert(!(cfg["requireTci"]|true));valid(matrix.app.config());
+
+    Ui remote;
+    remote.click("Пропустить");remote.click("Поворотка");remote.click("Поиск в сети");remote.click("Ввести вручную");
+    assert(selected(remote,"Протокол: g5500") && !selected(remote,"Протокол: usc"));
+    remote.click("Протокол: usc");assert(selected(remote,"Протокол: usc"));
+    remote.click("Порт: 4535");
+    area=find(remote.view().root(),[](auto *o){return lv_obj_check_type(o,&lv_textarea_class);});
+    assert(area);lv_textarea_set_text(area,"12345");remote.click("Готово");remote.click("Протокол: usc");
+    caption(remote,"Порт: 12345");remote.capture("29-remote-protocols");
+    remote.click("Протокол: g5500");caption(remote,"Порт: 4534");
+
+    Ui tuner;
+    tuner.click("Пропустить");tuner.click("Тюнер");tuner.click("Поиск в сети");tuner.click("Ввести вручную");
+    caption(tuner,"Протокол: ldg");caption(tuner,"Протокол: usc");
+    assert(selected(tuner,"HTTPS: Нет"));tuner.click("HTTPS: Да");tuner.click("HTTPS: Да");
+    assert(selected(tuner,"HTTPS: Да") && !selected(tuner,"HTTPS: Нет"));
+    tuner.capture("30-tuner-https");
+
+    Ui tls;
+    assert(selected(tls,"TLS: Нет") && !selected(tls,"TLS: Да"));
+    tls.click("TLS: Да");caption(tls,"Порт: 8883");
+    tls.click("TLS: Нет");tls.click("TLS: Нет");
+    assert(selected(tls,"TLS: Нет") && !selected(tls,"TLS: Да"));caption(tls,"Порт: 1883");
+    tls.click("Пароль: ...");caption(tls,"Показать");caption(tls,"Скрыть");
+    tls.click("Показать");tls.click("Показать");
+    area=find(tls.view().root(),[](auto *o){return lv_obj_check_type(o,&lv_textarea_class);});
+    assert(area && !lv_textarea_get_password_mode(area));
+    tls.click("Скрыть");area=find(tls.view().root(),[](auto *o){return lv_obj_check_type(o,&lv_textarea_class);});
+    assert(area && lv_textarea_get_password_mode(area));
+
+    Ui input;
+    input.click("Пропустить");input.click("Поворотка");input.click("Имитация");
+    input.click("Подключение");input.click("Добавить");input.click("Продолжить");input.click("SIM [rotor1]");
+    for(auto text:{"Кнопки: Нет","Кнопки: Да","Джойстик: Нет","Джойстик: Да",
+                   "Кнопка джойстика STOP: Нет","Кнопка джойстика STOP: Да",
+                   "Входы кнопок: GPIO","Входы кнопок: PCF8575 (новый)"})caption(input,text);
+    input.click("Джойстик: Да");input.click("Кнопка джойстика STOP: Да");input.click("Входы кнопок: PCF8575 (новый)");
+    input.capture("31-input-choices");input.click("Подключение");input.click("Действия / оси");
+    for(auto action:{"stop","az-","az+","preset","mode","el-","el+"})caption(input,std::string("Кнопка 1: ")+action);
+    input.click("Кнопка 1: preset");input.click("4");input.click("Кнопка 1: preset");
+    assert(selected(input,"Кнопка 1: preset") && selected(input,"4"));
+    input.capture("32-button-action-choices");
+    input.click("Инверсия X: ON");input.click("Инверсия X: ON");input.click("Оси: X -> EL / Y -> AZ");
+    assert(selected(input,"Инверсия X: ON") && selected(input,"Оси: X -> EL / Y -> AZ"));
+    input.capture("33-joystick-choices");
+    input.click("Назад");input.click("Добавить");input.click("Завершить");
+    auto profile=input.app.config().controls[0];
+    assert(std::string_view(profile["buttons"][0]["action"]|"")=="preset" && (profile["buttons"][0]["index"]|0)==3);
+    assert((profile["joystick"]["invertX"]|false) && (profile["joystick"]["swap"]|false));
+    valid(input.app.config());
+}
+
 void optionalMatrixSafety() {
     for (unsigned mask = 0; mask < 8; ++mask) {
         DeviceOptions o;
@@ -631,7 +872,7 @@ void moreUi() {
     input.click("Продолжить");
     input.click("SIM [rotor1]");
     input.capture("15-input-options");
-    input.click("Входы кнопок: GPIO");
+    input.click("Входы кнопок: PCF8575 (новый)");
     input.click("Подключение");
     input.capture("16-input-pcf");
     input.click("Действия / оси");
@@ -674,7 +915,7 @@ void moreChecks() {
     pwmView.click("Подключение");
     pwmView.capture("22-pwm-wiring");
     pwmView.click("Назад");
-    pwmView.click("PWM: GPIO / LEDC");
+    pwmView.click("PWM: PCA9685");
     pwmView.click("Подключение");
     pwmView.capture("24-pwm-pca9685");
     pwmView.click("AZ RPWM / rotor1_pwm / 0");
@@ -755,18 +996,280 @@ void moreChecks() {
         assert(mqtt.status().connected == settings.password.empty());
     }
 }
+void remoteReadd() {
+    for (const auto &[protocol, transport] :
+         {std::pair{"g5500", SearchTransport::Udp},
+          std::pair{"g5500", SearchTransport::Mqtt},
+          std::pair{"ldg", SearchTransport::Udp},
+          std::pair{"ldg", SearchTransport::Mqtt},
+          std::pair{"usc", SearchTransport::Udp}}) {
+        DiscoveredDevice found;
+        found.protocol = protocol;
+        found.transport = transport;
+        found.kind = std::string_view(protocol) == "ldg" ? Kind::Tuner : Kind::Rotator;
+        found.host = "192.168.3.235";
+        found.port = found.kind == Kind::Tuner ? 80 : 4534;
+        found.node = "212091161817876";
+        found.remoteDevice = "rotor";
+        found.topic = "shack/tuner";
+        auto first = proposeRemote(emptyConfig(), found, "0123456789abcdef", "user", "secret");
+        valid(first.config);
+        auto orphan = first.config;
+        orphan.devices.to<JsonArray>();
+        std::string retained;
+        serializeJson(orphan.network["peers"], retained);
+        // A different endpoint also needs a distinct peer; the old one may be shared.
+        if (std::string_view(protocol) == "usc") found.host = "192.168.3.236";
+        Store store;
+        SetupPreviewFactory factory;
+        Application app(store, factory, 100);
+        store.values["good"] = encodeConfig(orphan);
+        std::string error;
+        assert(app.begin(0, error));
+        SetupCoordinator setup(app);
+        setup.begin();
+        auto again = proposeRemote(setup.draft(), found, "0123456789abcdef", "user", "secret");
+        if (!setup.accept(std::move(again), error)) {
+            std::cerr << "Re-add " << protocol << ": " << error << "\n";
+            assert(false);
+        }
+        assert(setup.finish(1, error));
+        valid(app.config());
+        assert(app.config().devices.size() == 1);
+        assert(app.config().layout.pages[0].widgets.size() == 1);
+        assert(app.config().network["peers"].size() == 2);
+        JsonDocument expected;
+        deserializeJson(expected, retained);
+        std::string previous, current;
+        serializeJson(expected[0], previous);
+        serializeJson(app.config().network["peers"][0], current);
+        assert(previous == current);
+        assert(std::string(app.config().devices[0]["peer"] | "") !=
+               std::string(app.config().network["peers"][0]["id"] | ""));
+        assert(std::string(app.config().devices[0]["id"] | "") == first.id);
+        Application reboot(store, factory, 101);
+        assert(reboot.begin(2, error));
+        valid(reboot.config());
+        assert(encodeConfig(reboot.config()) == encodeConfig(app.config()));
+    }
+    Ui ui;
+    auto orphan = emptyConfig();
+    auto peer = orphan.network["peers"].to<JsonArray>().add<JsonObject>();
+    peer["id"] = "rotor1_peer";
+    peer["protocol"] = "g5500";
+    peer["transport"] = "udp";
+    peer["host"] = "192.168.3.235";
+    peer["port"] = 4534;
+    std::string error;
+    assert(ui.app.saveSetup(orphan, ui.app.config().revision, ui.now, error));
+    ui.view().addDevice();
+    ui.render();
+    ui.click("Поворотка");
+    ui.click("Поиск в сети");
+    ui.advance(1000);
+    ui.click("G5500 (SIM) / g5500 / 192.168.1.90\nПоворотка / Доступно");
+    ui.click("Добавить");
+    assert(ui.view().currentPage() == SetupView::Page::Added);
+    ui.click("Продолжить");
+    ui.click("Завершить");
+    assert(ui.app.config().devices.size() == 1);
+    valid(ui.app.config());
+}
+void deviceRemoval() {
+    DeviceOptions options;
+    options.kind = Kind::Matrix;
+    options.backend = SetupBackend::Pcf8575;
+    options.address = 32;
+    auto one = proposeDevice(emptyConfig(), options, jc4880p4Profile());
+    assert(one.error.empty());
+    auto c = proposeInputs(one.config, one.id, true, false, false, jc4880p4Profile()).config;
+    options.address = 33;
+    auto two = proposeDevice(c, options, jc4880p4Profile());
+    c = two.config;
+    assert(placeSetupWidget(c, one.id, Kind::Matrix));
+    assert(placeSetupWidget(c, two.id, Kind::Matrix));
+    for (auto id : {one.id, two.id}) {
+        auto rule = c.automation.as<JsonArray>();
+        if (rule.isNull()) rule = c.automation.to<JsonArray>();
+        auto r = rule.add<JsonObject>();
+        r["device"] = id; r["input"] = 0; r["antenna"] = 0;
+        r["fromHz"] = uint64_t(7000000); r["toHz"] = uint64_t(7200000);
+    }
+    c.network["wifiPassword"] = "preserve-wifi-secret";
+    valid(c);
+    auto initial = encodeConfig(c);
+    std::string error;
+    assert(!removeDevice(c, "missing", error));
+    assert(error == "device_not_found" && encodeConfig(c) == initial);
+    auto allIo = c.hardware["io"].size();
+    assert(removeDevice(c, one.id, error));
+    valid(c);
+    assert(c.devices.size() == 1 && std::string(c.devices[0]["id"] | "") == two.id);
+    assert(c.controls.size() == 0 && c.automation.size() == 1);
+    assert(c.layout.pages[0].widgets.size() == 1);
+    assert(c.hardware["io"].size() == allIo - 2); // Matrix and its GPIO buttons.
+    assert(c.hardware["buses"].size() == 1); // The second matrix shares I2C.
+    assert(removeDevice(c, two.id, error));
+    valid(c);
+    assert(c.devices.size() == 0 && c.hardware["io"].size() == 0);
+    assert(c.hardware["buses"].size() == 0 && c.automation.size() == 0);
+    assert(c.layout.pages[0].widgets.empty());
+
+    // Shared I/O remains intact even when its creator is removed.
+    c = two.config;
+    auto shared = c.devices[0]["outputs"][0]["device"].as<std::string>();
+    for (unsigned i = 0; i < 4; ++i) {
+        c.devices[1]["outputs"][i]["device"] = shared;
+        c.devices[1]["outputs"][i]["channel"] = i + 4;
+        c.hardware["io"][0]["outputs"][i + 4] = true;
+        c.hardware["io"][0]["safe"][i + 4] = false;
+    }
+    c.hardware["io"].as<JsonArray>().remove(c.hardware["io"].size() - 1);
+    valid(c);
+    auto sharedResources = c.hardware;
+    assert(removeDevice(c, one.id, error));
+    valid(c);
+    assert(c.hardware["io"].size() == 1 && c.hardware["buses"].size() == 1);
+    assert(c.hardware["io"][0] == sharedResources["io"][0]);
+
+    // Shared remote connections survive until their final device is removed.
+    DiscoveredDevice found;
+    found.protocol = "usc"; found.node = "shared-node";
+    found.transport = SearchTransport::Mqtt; found.remoteDevice = "rotor";
+    auto rotor = proposeRemote(emptyConfig(), found, "", "", "");
+    found.kind = Kind::Tuner; found.remoteDevice = "tuner";
+    auto tuner = proposeRemote(rotor.config, found, "", "", "");
+    c = tuner.config;
+    c.network["peers"][0]["key"] = "shared-peer-secret";
+    valid(c);
+    assert(removeDevice(c, rotor.id, error));
+    valid(c);
+    assert(c.network["peers"].size() == 1);
+    assert(std::string(c.network["peers"][0]["key"] | "") == "shared-peer-secret");
+    assert(removeDevice(c, tuner.id, error));
+    assert(c.network["peers"].size() == 0);
+
+    // Preview is revision-checked, redacted and does not apply or stop anything.
+    assert(decodeConfig(initial, c, error));
+    Store store;
+    SetupPreviewFactory factory;
+    Application app(store, factory, 200);
+    store.values["good"] = initial;
+    assert(app.begin(0, error));
+    unsigned changes = 0;
+    app.beforeChange([&](Millis) { ++changes; });
+    auto previewRequest = [&](uint32_t revision) {
+        JsonDocument d;
+        d["expectedRevision"] = revision; d["device"] = one.id;
+        std::string body; serializeJson(d, body);
+        return app.request("POST", "/api/v1/config/preview-remove-device", body, 1);
+    };
+    assert(previewRequest(c.revision + 1).status == 409);
+    auto preview = previewRequest(c.revision);
+    assert(preview.status == 200 && changes == 0);
+    assert(encodeConfig(app.config()) == initial);
+    JsonDocument next;
+    assert(!deserializeJson(next, preview.body));
+    assert(next["network"]["wifiPassword"].isNull());
+    JsonDocument request;
+    request["expectedRevision"] = c.revision;
+    request["config"].set(next);
+    std::string body; serializeJson(request, body);
+    assert(app.request("POST", "/api/v1/config/stage", body, 2).status == 200);
+    assert(std::string(app.config().network["wifiPassword"] | "") == "preserve-wifi-secret");
+    assert(app.request("POST", "/api/v1/config/rollback", "{}", 3).status == 200);
+    assert(app.config().devices.size() == 2);
+    request["expectedRevision"] = app.config().revision;
+    serializeJson(request, body = "");
+    assert(app.request("POST", "/api/v1/config/stage", body, 4).status == 200);
+    assert(app.request("POST", "/api/v1/config/confirm",
+                       "{\"revision\":" + std::to_string(app.config().revision) + "}", 5).status == 200);
+    Application reboot(store, factory, 201);
+    assert(reboot.begin(6, error));
+    assert(reboot.config().devices.size() == 1);
+    valid(reboot.config());
+
+    Ui ui;
+    ui.click("Пропустить"); ui.click("Поворотка"); ui.click("Имитация");
+    ui.click("Подключение"); ui.click("Добавить");
+    ui.click("Продолжить"); ui.click("Завершить");
+    ui.view().openMenu(); ui.render();
+    ui.click("Удалить устройство");
+    ui.capture("34-remove-list");
+    ui.click("SIM [rotor1]");
+    ui.capture("35-remove-confirm");
+    ui.click("Назад");
+    assert(ui.app.config().devices.size() == 1);
+    ui.click("SIM [rotor1]"); ui.click("Удалить");
+    assert(ui.app.config().devices.size() == 0);
+    assert(ui.view().currentPage() == SetupView::Page::Dashboard);
+    ui.view().language(false); ui.view().openMenu(); ui.render();
+    ui.click("Remove a device");
+    ui.capture("36-remove-empty-en");
+    ui.click("Back");
+    assert(!ui.app.setupEditing());
+}
+void liveDeviceChanges() {
+    struct BoundFactory : SimulationFactory {
+        Configuration applied;
+        bool failNext = false;
+        bool liveReconfigure() const override { return false; }
+        bool liveReconfigure(const Configuration &next) const override {
+            return devicesCanApplyLive(applied, next);
+        }
+        bool prepare(const Configuration &c, std::string &error) override {
+            if (failNext) { failNext = false; error = "test_prepare"; return false; }
+            applied = c;
+            return true;
+        }
+    } factory;
+    Store store;
+    auto initial = demoConfiguration();
+    store.values["good"] = encodeConfig(initial);
+    Application app(store, factory, 300);
+    std::string error;
+    assert(app.begin(0, error));
+    auto add = [&](bool prepareFail, bool confirmFail) {
+        auto next = app.config();
+        auto d = next.devices.as<JsonArray>().add<JsonObject>();
+        d["id"] = "extra"; d["kind"] = "rotator"; d["driver"] = "simulation";
+        factory.failNext = prepareFail; store.failGood = confirmFail;
+        return app.saveSetup(next, app.config().revision, 1, error);
+    };
+    assert(!add(true, false));
+    assert(error == "test_prepare" && app.config().devices.size() == initial.devices.size());
+    assert(app.runtime().snapshots(1).size() == initial.devices.size());
+    assert(!add(false, true));
+    assert(error == "storage_verify" && app.config().devices.size() == initial.devices.size());
+    assert(app.runtime().snapshots(1).size() == initial.devices.size());
+    assert(store.values["good"] == encodeConfig(initial));
+    store.failGood = false;
+    auto oldEpoch = app.runtime().find("rotor")->snapshot(1).epoch;
+    assert(add(false, false));
+    assert(!app.restartRequested());
+    assert(app.runtime().find("extra"));
+    assert(app.runtime().find("rotor")->snapshot(2).epoch != oldEpoch);
+    assert(!std::string(app.state(2)).empty());
+    auto next = app.config();
+    next.network["udpPort"] = 4567;
+    assert(!devicesCanApplyLive(app.config(), next));
+    assert(app.saveSetup(next, app.config().revision, 3, error));
+    assert(app.restartRequested());
+    auto local = app.config();
+    local.devices[0]["driver"] = "local";
+    assert(devicesCanApplyLive(app.config(), local));
+    local.devices[0]["driver"] = "g5500_hud";
+    assert(!devicesCanApplyLive(app.config(), local));
+}
 void emptyWorkspaceNavigation() {
     Ui ui;
-    auto working = demoConfiguration();
-    working.setup["completed"] = true;
-    std::string error;
-    assert(ui.app.saveSetup(working, ui.app.config().revision, ui.now, error));
-    ui.view().mainScreen(); ui.render();
+    ui.click("Пропустить"); ui.click("Поворотка"); ui.click("Имитация");
+    ui.click("Подключение"); ui.click("Добавить");
+    ui.click("Продолжить"); ui.click("Завершить");
     assert(!ui.view().visible());
     auto next = ui.app.config();
-    next.devices.to<JsonArray>();
-    for (auto &page : next.layout.pages)
-        page.widgets.clear();
+    std::string error;
+    assert(removeDevice(next, "rotor1", error));
     JsonDocument body;
     body["expectedRevision"] = ui.app.config().revision;
     deserializeJson(body["config"], encodeConfig(next));
@@ -778,7 +1281,7 @@ void emptyWorkspaceNavigation() {
     assert(ui.app.request("POST", "/api/v1/config/rollback", "{}", ui.now).status == 200);
     ui.render();
     assert(!ui.view().visible());
-    assert(ui.app.config().devices.size() == working.devices.size());
+    assert(ui.app.config().devices.size() == 1);
 }
 void languageSettings() {
     Ui ui;
@@ -787,23 +1290,27 @@ void languageSettings() {
     assert(std::string_view(ui.app.config().setup["language"] | "") == "en");
     assert(!ui.screen->wifiView()->russian());
     ui.capture("38-controller-en");
-    ui.click("Settings"); ui.capture("39-settings-en");
+    ui.click("Settings");
+    ui.capture("39-settings-en");
     ui.click("RU");
     assert(std::string_view(ui.app.config().setup["language"] | "") == "ru");
     ui.capture("40-settings-ru");
     ui.click("Добавить устройство");
     auto revision = ui.app.config().revision;
     ui.click("EN");
-    assert(ui.app.config().revision == revision);
-    ui.click("Finish");
+    assert(ui.app.config().revision == revision); // Wizard changes remain in its draft.
+    ui.click("Rotator"); ui.click("Simulation"); ui.click("Wiring");
+    ui.click("Add"); ui.click("Continue"); ui.click("Finish");
     assert(std::string_view(ui.app.config().setup["language"] | "") == "en");
-    ui.click("Settings"); ui.click("Wi-Fi");
-    ui.point(671, 35);
+    assert(ui.app.config().devices.size() == 1);
+    ui.view().openMenu(); ui.render();
+    ui.click("Wi-Fi");
+    ui.point(671, 35); // RU, using the actual Wi-Fi header geometry.
     assert(ui.screen->wifiView()->russian());
     assert(std::string_view(ui.app.config().setup["language"] | "") == "ru");
     ui.screen->wifiView()->hide(); ui.view().openMenu(); ui.render();
     ui.click("Основной экран");
-    assert(ui.view().currentPage() == SetupView::Page::Dashboard);
+    assert(!ui.view().visible());
     Application reboot(ui.store, ui.factory, 999);
     std::string error;
     assert(reboot.begin(ui.now, error));
@@ -844,12 +1351,26 @@ void languagePersistence() {
     assert(!app.saveLanguage("ru", app.config().revision, error));
     assert(error == "config_conflict");
 }
-int main() {
+int main(int argc, char **argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--second-switch") {
+        secondSwitchUi();
+        std::cout << "Second antenna switch setup and persistence passed\n";
+        return 0;
+    }
+    secondSwitchUi();
     languageSettings();
     languagePersistence();
     emptyWorkspaceNavigation();
+    if (argc == 2 && std::string_view(argv[1]) == "--home-language") {
+        std::cout << "Empty workspace routing, language geometry and persistence passed\n";
+        return 0;
+    }
+    liveDeviceChanges();
+    deviceRemoval();
+    remoteReadd();
     templates();
     optionalMatrixSafety();
+    defaultWidgets();
     layoutAndPersistence();
     pwm();
     inputs();
@@ -857,6 +1378,7 @@ int main() {
     discoveryCodecs();
     joystickInput();
     moreUi();
+    choiceLists();
     moreChecks();
     std::cout << "Setup templates, JP1, safety policies, PWM, inputs, persistence and LVGL flows "
                  "passed\n";

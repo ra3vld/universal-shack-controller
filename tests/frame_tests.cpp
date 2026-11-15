@@ -5,10 +5,11 @@
 #include <iostream>
 #include <random>
 using namespace usc;
-static std::vector<uint16_t> decode(const std::vector<uint8_t> &packet) {
+static std::vector<uint16_t> decode(const std::vector<uint8_t> &packet, const std::vector<uint16_t> &base = {}) {
     assert(packet.size() >= 20 && packet[0] == 'U' && packet[3] == '1');
     auto word = [&](size_t i) { return unsigned(packet.at(i)) | unsigned(packet.at(i + 1)) << 8; };
-    size_t count = word(4) * word(6), i = 20;
+    bool delta = packet[16] == 2;
+    size_t count = word(4) * word(6), i = delta ? 24 : 20;
     std::vector<uint16_t> out;
     while (i < packet.size()) {
         unsigned tag = word(i); i += 2;
@@ -20,6 +21,10 @@ static std::vector<uint16_t> decode(const std::vector<uint8_t> &packet) {
         }
     }
     assert(out.size() == count);
+    if (delta) {
+        assert(base.size() == count);
+        for (size_t n = 0; n < count; ++n) out[n] ^= base[n];
+    }
     return out;
 }
 int main() {
@@ -36,6 +41,34 @@ int main() {
             assert(packet[8] == 255 && packet[11] == 255 && packet[12] == 123);
             assert(decode(packet) == pixels);
         }
+    }
+    {
+        FrameStream stream;
+        std::vector<uint16_t> pixels(800 * 480, 17);
+        auto key = stream.publish(pixels, 800, 480, 10, 1);
+        assert(key->baseSequence == 10 && decode(*key->packet(0)) == pixels);
+        auto baseline = decode(*key->key);
+        auto still = stream.publish(pixels, 800, 480, 11, 40, key->pixels, true);
+        assert(still->pixels == key->pixels);
+        assert(still->delta->size() == 72 && decode(*still->packet(10), baseline) == pixels);
+        pixels[18] = 0xffff;
+        auto skipped = stream.publish(pixels, 800, 480, 12, 80);
+        (void)skipped;
+        pixels[799] = 99;
+        auto latest = stream.publish(pixels, 800, 480, 13, 120);
+        assert(latest->baseSequence == 10);
+        assert(decode(*latest->packet(10), baseline) == pixels); // skip sequence 12
+        assert(latest->packet(999) == latest->key); // recover a missing/wrong base
+        auto retimed = stream.publish(pixels, 800, 480, 14, 800, latest->pixels, true);
+        assert(retimed->pixels == latest->pixels);
+        assert(decode(*retimed->packet(10), baseline) == pixels);
+        auto beforeRefresh = stream.publish(pixels, 800, 480, 14, 1000);
+        assert(beforeRefresh->baseSequence == 10);
+        auto unchanged = stream.publish(pixels, 800, 480, 15, 1001, retimed->pixels, true);
+        assert(unchanged->baseSequence == 10 && decode(*unchanged->delta, baseline) == pixels);
+        auto refreshed = stream.publish(pixels, 800, 480, 15, 1001);
+        assert(refreshed->baseSequence == 15 && refreshed->packet(10) == refreshed->key);
+        assert(decode(*refreshed->packet(10)) == pixels);
     }
     std::vector<uint16_t> source(480 * 480);
     for (unsigned i = 0; i < source.size(); ++i) source[i] = random();

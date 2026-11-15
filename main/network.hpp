@@ -8,6 +8,7 @@ struct Packet {
 bool networkStart(const Configuration &);
 bool networkSend(std::string_view peer, std::string_view data);
 bool networkReceive(Packet &);
+unsigned networkStackFree();
 ldg::RadioState radioState(Millis now);
 const std::string &accessPoint();
 const std::string &accessPassword();

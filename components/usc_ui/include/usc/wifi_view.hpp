@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "usc/pixel_buffer.hpp"
+#include <span>
 #include "usc/application.hpp"
 #include "lvgl.h"
 namespace usc {
@@ -30,7 +32,7 @@ class WifiView {
     Point point_;
     unsigned field_ = 0;
     std::string error_, language_ = "ru";
-    std::vector<uint16_t> pixels_;
+    PixelBuffer pixels_;
     lv_display_t *display_ = nullptr;
     lv_indev_t *pointer_ = nullptr;
     lv_obj_t *root_ = nullptr, *textarea_ = nullptr;
@@ -107,6 +109,6 @@ class WifiView {
     }
     void render(Millis);
     // Draw the 24px navigation rail, retaining widget gesture ownership outside it.
-    void navigation(std::vector<uint16_t> &, unsigned width, unsigned height);
+    void navigation(std::span<uint16_t>, unsigned width, unsigned height);
 };
 } // namespace usc

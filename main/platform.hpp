@@ -138,6 +138,12 @@ class Factory final : public DeviceFactory {
     bool liveReconfigure() const override {
         return false;
     }
+    bool liveReconfigure(const Configuration &next) const override {
+        return devicesCanApplyLive(config_, next);
+    }
+    void wifiApplied(const WifiSettings &settings) override {
+        encodeWifi(config_.network.as<JsonVariant>(), settings);
+    }
     std::string validate(const Configuration &) const override;
     bool prepare(const Configuration &, std::string &) override;
     std::unique_ptr<Device> create(JsonVariantConst, uint64_t, std::string &) override;

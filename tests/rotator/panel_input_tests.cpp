@@ -21,6 +21,24 @@ static TouchLayout layout() {
 }
 int main() {
   {
+    TouchLayout layout;layout.mode={8,384,64,64};layout.modeTriangle=true;
+    assert(layout.modeHit(8,384) && layout.modeHit(8,447) && layout.modeHit(71,447));
+    assert(!layout.modeHit(71,384) && !layout.modeHit(72,447));
+    TouchGesture g;
+    assert(g.sample(true,29,426,layout,10).action==TouchAction::Mode);
+    g.sample(false,29,426,layout,20);
+    assert(g.sample(true,71,384,layout,30).action!=TouchAction::Mode);
+    g.sample(false,71,384,layout,40);
+    layout.selector={125,48,230,30};layout.enabled=false;
+    assert(g.sample(true,200,60,layout,50).action==TouchAction::None);
+    assert(g.sample(false,200,60,layout,60).action==TouchAction::NextDevice);
+    g.sample(true,200,60,layout,70);
+    g.sample(true,250,60,layout,80);
+    assert(g.sample(false,250,60,layout,90).action==TouchAction::None);
+    g.sample(true,200,60,layout,100);++layout.selectorEpoch;
+    assert(g.sample(false,200,60,layout,110).action==TouchAction::None);
+  }
+  {
     auto l=layout();l.menuAccess=true;TouchGesture hold;
     hold.sample(true,120,110,l,100);
     assert(hold.sample(true,120,110,l,3100).action==TouchAction::None);

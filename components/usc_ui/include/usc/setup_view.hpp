@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "usc/pixel_buffer.hpp"
+#include <span>
 #include "usc/setup.hpp"
 #include "lvgl.h"
 namespace usc {
@@ -25,6 +27,8 @@ class SetupView {
         Controls,
         InputOptions,
         ButtonActions,
+        RemoveDevices,
+        RemoveConfirm,
         Placeholder,
         Keyboard,
         Restart,
@@ -50,16 +54,18 @@ class SetupView {
     SearchTransport transport_ = SearchTransport::Udp;
     unsigned selectedWire_ = 0;
     std::string error_, port_ = "1883", address_ = "32", remotePort_ = "4534", key_, user_,
-                        password_, inputTarget_, buttonIo_;
+                        password_, inputTarget_, buttonIo_, removeTarget_;
     std::string *editing_ = nullptr;
     bool numeric_ = false, secret_ = false;
     lv_display_t *display_ = nullptr;
     lv_indev_t *pointer_ = nullptr;
-    lv_obj_t *root_ = nullptr, *textarea_ = nullptr;
-    std::vector<uint16_t> pixels_;
+    lv_obj_t *root_ = nullptr, *textarea_ = nullptr, *list_ = nullptr;
+    int32_t restoreScroll_ = -1;
+    PixelBuffer pixels_;
     struct Action {
         SetupView *self;
         int id;
+        std::function<void()> choose;
     };
     std::vector<std::unique_ptr<Action>> actions_;
     std::function<void()> openWifi_;
@@ -82,6 +88,8 @@ class SetupView {
     void buildControlsPage();
     void buildInputOptionsPage();
     void buildButtonActionsPage();
+    void buildRemoveDevicesPage();
+    void buildRemoveConfirmPage();
     void buildPlaceholderPage();
     void buildRestartPage();
     void buildKeyboardPage();
@@ -96,6 +104,11 @@ class SetupView {
                     uint32_t = 0xe7eef5);
     lv_obj_t *box(lv_obj_t *, int, int, int, int, uint32_t = 0x101f2d);
     lv_obj_t *button(lv_obj_t *, int, int, int, int, const std::string &, int, bool = false);
+    lv_obj_t *choice(lv_obj_t *, int &, const std::string &, bool, std::function<void()>);
+    void binaryChoices(lv_obj_t *, int &, const std::string &, bool,
+                       const std::string &, const std::string &, std::function<void(bool)>, bool = true);
+    void numberChoices(lv_obj_t *, int &, const std::string &, unsigned, unsigned,
+                       std::function<void(unsigned)>);
     lv_obj_t *list();
     void title(const std::string &);
     void footer(int, const std::string &, int, const std::string &);
