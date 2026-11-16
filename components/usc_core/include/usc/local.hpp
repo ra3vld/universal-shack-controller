@@ -21,6 +21,7 @@ class BoundRotatorIo : public RotatorIo {
     BoundRotatorIo(IoRegistry &io, std::vector<AxisBinding> axes)
         : io_(io), axes_(std::move(axes)) {}
     bool position(unsigned, double &) override;
+    bool raw(unsigned, double &) override;
     bool drive(unsigned, double) override;
     void stop() override;
 };

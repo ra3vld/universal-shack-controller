@@ -1,4 +1,5 @@
 #include "network.hpp"
+#include "legacy_network.hpp"
 #include "wifi.hpp"
 #include "setup_network.hpp"
 #include "esp_wifi.h"
@@ -13,6 +14,7 @@
 #include "esp_websocket_client.h"
 #include "mqtt_client.h"
 #include "esp_http_client.h"
+#include "esp_sntp.h"
 #include "driver/uart.h"
 #include "hud.hpp"
 #include "mdns.h"
@@ -191,6 +193,7 @@ void worker(void *buffer) {
     ESP_LOGI("usc-network", "Worker started; stack headroom: %u bytes",
              unsigned(uxTaskGetStackHighWaterMark(nullptr)));
     for (;;) {
+        legacyPoll(bytes.get(),UdpBufferSize,[](std::string_view peer,std::string_view data){enqueue(incoming,peer,data);});
         for (auto &peer : serial) {
             uint8_t input[256], decoded[forkrot::HUD_FRAME_MAX];
             int count = uart_read_bytes(peer.port, input, sizeof input, 0);
@@ -229,6 +232,7 @@ void worker(void *buffer) {
         }
         Packet *packet = nullptr;
         if (xQueueReceive(outgoing, &packet, pdMS_TO_TICKS(10)) == pdTRUE) {
+            if (legacySend(packet->peer,packet->data)) { delete packet; continue; }
             auto p = peerConfig(packet->peer);
             if (!p.isNull()) {
                 std::string transport = p["transport"] | "udp";
@@ -323,6 +327,10 @@ bool networkStart(const Configuration &c) {
     node = networkNode(config);
     if (!wifiStart(config.network))
         return false;
+    esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
+    esp_sntp_setservername(0,"pool.ntp.org");
+    esp_sntp_setservername(1,"time.cloudflare.com");
+    esp_sntp_init();
     mdns_init();
     mdns_hostname_set(node.c_str());
     mdns_instance_name_set("Universal Shack Controller");
@@ -361,6 +369,7 @@ bool networkStart(const Configuration &c) {
             return false;
         serial.push_back({p["id"] | "", port, {}});
     }
+    if (!legacyStart(config)) return false;
     if (!setupNetworkStart(config, mqttEvent))
         return false;
     std::string tciUri = config.network["tciUri"] | "";

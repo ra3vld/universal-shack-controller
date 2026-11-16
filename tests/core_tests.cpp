@@ -81,9 +81,9 @@ int main() {
     Runtime r;
     r.add(std::make_unique<Rotator>("r1", "Rotator", 4, true));
     auto result =
-        r.submit({"r1", "req", 4, 1000, Op::Target, 90, 45, 0, 0, 0, 150, "test", 0}, 100);
+        r.submit({"r1", "req", 4, 1000, Op::Target, 90, 45, 0, 0, 0, 150, "test", 0, {}}, 100);
     assert(result.result == Result::Success || result.result == Result::Accepted);
-    assert(r.submit({"r1", "req", 4, 1000, Op::Target, 180, 45, 0, 0, 0, 150, "test", 0}, 101)
+    assert(r.submit({"r1", "req", 4, 1000, Op::Target, 180, 45, 0, 0, 0, 150, "test", 0, {}}, 101)
                .result == Result::Conflict);
     std::cout << "core scenarios passed\n";
 }

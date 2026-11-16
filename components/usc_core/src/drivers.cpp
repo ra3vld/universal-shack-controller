@@ -1,6 +1,20 @@
 #include "usc/drivers.hpp"
 #include <algorithm>
 namespace usc {
+bool MagneticAngle::read(unsigned channel,double &value) {
+    if(channel)return false;
+    uint8_t data[2]{};
+    if(mt_) {
+        if(!bus_.readRegister(desc_.address,0x03,{data,1}) || !bus_.readRegister(desc_.address,0x04,{data+1,1}))return false;
+        value=((unsigned(data[0])<<6)|(data[1]>>2))/16383.;
+    } else {
+        uint8_t status=0;
+        if(!bus_.readRegister(desc_.address,0x0b,{&status,1}) || (status&0x38)!=0x20 ||
+           !bus_.readRegister(desc_.address,0x0c,data) || (data[0]&0xf0))return false;
+        value=((unsigned(data[0])<<8)|data[1])/4095.;
+    }
+    return true;
+}
 Pcf8575::Pcf8575(std::string id, PeripheralBus &bus, unsigned address, uint16_t outputs,
                  uint16_t safe)
     : desc_{std::move(id), "pcf8575", "", address, 16, DigitalRead | DigitalWrite, 0}, bus_(bus),

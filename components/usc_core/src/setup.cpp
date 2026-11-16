@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "usc/setup.hpp"
+#include "usc/settings.hpp"
 #include <algorithm>
 namespace usc {
 namespace {
@@ -639,6 +640,14 @@ bool placeSetupWidget(Configuration &c, std::string_view id, Kind kind) {
                 w.cols = placement->cols;
                 w.rows = placement->rows;
                 p.widgets.push_back(std::move(w));
+                if(auto web=c.setup["webWidgets"].as<JsonArray>();!web.isNull()) {
+                    std::string widgetId="web-"+std::string(id);unsigned suffix=1;
+                    auto exists=[&]{for(auto item:web)if(widgetId==(item["id"]|""))return true;return false;};
+                    while(exists())widgetId="web-"+std::string(id)+"-"+std::to_string(++suffix);
+                    auto widget=web.add<JsonObject>();widget["id"]=widgetId;widget["device"]=id;
+                    widget["type"]=kind==Kind::Rotator?"rotator.full":kind==Kind::Tuner?"tuner.full":"matrix.full";
+                    widget["size"]="full";
+                }
                 return true;
             }
             if (p.rows >= 64)
@@ -691,6 +700,7 @@ bool SetupCoordinator::accept(SetupProposal p, std::string &error) {
     return true;
 }
 bool SetupCoordinator::finish(Millis now, std::string &error) {
+    for (auto device : draft_.devices.as<JsonArray>()) normalizeDeviceSettings(device);
     draft_.setup["completed"] = true;
     if (!app_.saveSetup(draft_, revision_, now, error))
         return false;

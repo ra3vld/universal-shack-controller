@@ -2,7 +2,7 @@
 
 [Русская версия](onboarding.ru.md) · [Home](../README.md)
 
-After saving the first Wi-Fi connection, the wizard offers MQTT, devices and physical controls. MQTT and device setup can be skipped. Each added device offers Add another and Continue. Accepted steps are saved when finishing or declining further setup; an unfinished device form is discarded. Local device changes apply immediately; changes to remote devices or network bindings require a restart. After the last widget is removed, My controller opens and offers Add a device and Settings. Reopen the wizard through Settings.
+After saving the first Wi-Fi connection, the wizard offers MQTT, devices and physical controls. MQTT and device setup can be skipped. After each added device, the highlighted Add button adds another; No finishes that step. Accepted steps are saved when finishing or declining further setup; an unfinished device form is discarded. Local device changes apply immediately; changes to remote devices or network bindings require a restart. After the last widget is removed, My controller opens and offers Add a device and Settings. Reopen the wizard through Settings.
 
 Binary settings use one clickable row with a label, current value and a switch. Tap the row or the switch to toggle the value. Other choices are shown as separate rows, with the selected option highlighted. Tap the desired row directly; tapping the selected row keeps that value. Scroll longer lists to see the remaining choices. Use the 1–32 slider to set the number of antennas; the current value appears above it. Button values are shown as numbered choices.
 
@@ -14,7 +14,7 @@ Rotators support network controllers, simulation, Yaesu G5500/G800 and PWM. PWM 
 
 UDP search uses G5500 HUD and USC discovery; legacy Remote-LDGControl uses mDNS followed by an HTTP API check. MQTT search becomes available after broker connection. For USC configure the matching reverse peer on the remote node: address/port and a shared key of at least 16 characters for UDP, or node ID and broker permissions for MQTT. Discovery alone does not authorize control. Retained metadata never replaces fresh device telemetry.
 
-Widgets are placed automatically: rotators use a 3×3 full widget and tuners a 2×2 full widget. Their default size stays fixed; compact variants can be selected in the browser. A new station starts with a 5×3 viewport and extends the field downward as needed. Existing widgets are not moved. Edit the layout in the browser.
+Widgets are placed automatically: rotators use a 3×3 full widget and tuners a 2×2 full widget. Their default size stays fixed; compact variants can be selected in the panel layout editor or browser. A new station starts with a 5×3 viewport and extends the field downward as needed. Existing widgets are not moved. Edit the layout through Settings → Layout or the browser Display layout tab.
 
 ## Wiring and physical controls
 

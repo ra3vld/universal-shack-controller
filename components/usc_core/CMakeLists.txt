@@ -13,6 +13,8 @@ if(USC_HOST)
   src/matrix.cpp
   src/remote.cpp
   src/runtime.cpp
+  src/settings.cpp
+  src/settings_rules.cpp
   src/setup.cpp
   src/setup_services.cpp
   src/usb_protocol.cpp
@@ -28,4 +30,6 @@ else()
   file(GLOB sources src/*.cpp)
   idf_component_register(SRCS ${sources} INCLUDE_DIRS include REQUIRES arduinojson ldg_core rotator_core)
   target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_20)
+  set_source_files_properties(src/application.cpp src/settings.cpp src/settings_rules.cpp src/devices.cpp PROPERTIES
+    COMPILE_OPTIONS "-Werror=frame-larger-than=4096;-fstack-usage")
 endif()

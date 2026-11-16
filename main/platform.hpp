@@ -40,6 +40,7 @@ class I2c final : public PeripheralBus {
     bool open(unsigned port, int sda, int scl);
     bool transmit(unsigned, std::span<const uint8_t>) override;
     bool receive(unsigned, std::span<uint8_t>) override;
+    bool readRegister(unsigned, uint8_t, std::span<uint8_t>) override;
 };
 class SerialTuner final : public TunerIo {
     uart_port_t port_;

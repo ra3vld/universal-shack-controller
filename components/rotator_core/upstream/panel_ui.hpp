@@ -86,12 +86,14 @@ class PanelUi {
   static void drawLimits(lv_event_t *event);
   static void drawMode(lv_event_t *event);
 public:
+  void cancelAnimations();
+  ~PanelUi() { cancelAnimations(); }
   const panel::TouchLayout &touchLayout() const {
     return touchLayout_;
   }
   void create(bool round=true);
   lv_obj_t *root() const { return root_; }
-  void update(const PanelView &view);
+  void update(const PanelView &view, panel::Presentation *presentation = nullptr);
   void showOta(const OtaProgress &progress);
   void setPressed(panel::TouchAction action);
   bool confirmationHit(uint16_t x, uint16_t y) const {

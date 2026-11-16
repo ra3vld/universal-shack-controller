@@ -264,6 +264,10 @@ std::vector<Channel> channels(JsonVariantConst v) {
     return out;
 }
 } // namespace
+bool I2c::readRegister(unsigned address,uint8_t reg,std::span<uint8_t> out) {
+    auto handle=device(address);
+    return handle && i2c_master_transmit_receive(handle,&reg,1,out.data(),out.size(),100)==ESP_OK;
+}
 bool Factory::prepare(const Configuration &c, std::string &error) {
     config_ = c;
     inputs_.configure(c.controls);
@@ -320,6 +324,8 @@ bool Factory::prepare(const Configuration &c, std::string &error) {
             }
             device = std::move(p);
         }
+        if (driver=="mt6701" || driver=="as5600")
+            device=std::make_unique<MagneticAngle>(id,*buses_.at(d["bus"]|""),d["address"],driver=="mt6701");
         if (driver == "74hc595") {
             auto p = std::make_unique<Shift595>(id, pins_, d["data"], d["clock"], d["latch"],
                                                 d["oe"], bits(d["safe"]));

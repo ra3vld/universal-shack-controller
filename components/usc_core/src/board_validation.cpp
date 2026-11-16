@@ -39,7 +39,12 @@ std::string validateBoardConfiguration(const Configuration &c, const BoardProfil
         std::string driver = d["driver"] | "", id = d["id"] | "", bus = d["bus"] | "";
         unsigned count = d["channels"] | 16u, address = d["address"] | 0u;
         uint8_t capabilities = 0;
-        if (driver == "pcf8575" || driver == "pca9685") {
+        if (driver=="mt6701" || driver=="as5600") {
+            count=1;
+            if(!busIds.contains(bus) || address<3 || address>0x77 || address==0x5d || address==0x14)
+                return "sensor_bus_address";
+            capabilities=AnalogRead;
+        } else if (driver == "pcf8575" || driver == "pca9685") {
             if (count != 16 || !busIds.contains(bus) || address < 3 || address > 0x77 ||
                 address == 0x5d || address == 0x14)
                 return "io_bus_address";
@@ -82,7 +87,7 @@ std::string validateBoardConfiguration(const Configuration &c, const BoardProfil
         if (!resources.add({id, driver, bus, address, count, capabilities, d["frequency"] | 0u},
                            error))
             return error;
-        if (driver != "adc" && d["safe"].size() != count)
+        if (driver != "adc" && driver!="mt6701" && driver!="as5600" && d["safe"].size() != count)
             return "safe_levels_required";
         if ((driver == "gpio" || driver == "pcf8575") && d["outputs"].size() != count)
             return "output_mask_required";

@@ -27,6 +27,7 @@ class Runtime {
     std::vector<Snapshot> snapshots(Millis) const;
     Reply submit(const Command &, Millis);
     Reply operation(std::string_view device, std::string_view request) const;
+    void amendOperation(const Command &, Result, std::string_view);
     void tick(Millis);
     void shutdown(Millis);
     void clear(Millis now) {

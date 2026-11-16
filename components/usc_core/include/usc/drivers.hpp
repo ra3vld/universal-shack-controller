@@ -9,6 +9,23 @@ class PeripheralBus {
     virtual ~PeripheralBus() = default;
     virtual bool transmit(unsigned address, std::span<const uint8_t>) = 0;
     virtual bool receive(unsigned address, std::span<uint8_t>) = 0;
+    virtual bool readRegister(unsigned address, uint8_t reg, std::span<uint8_t> out) {
+        return transmit(address,{&reg,1}) && receive(address,out);
+    }
+};
+// Same read-only register sequence and validity gates as the donor encoder driver.
+class MagneticAngle final : public IoDriver {
+    IoDescriptor desc_;
+    PeripheralBus &bus_;
+    bool mt_;
+  public:
+    MagneticAngle(std::string id, PeripheralBus &bus, unsigned address, bool mt)
+        : desc_{std::move(id),mt?"mt6701":"as5600","",address,1,AnalogRead,0},bus_(bus),mt_(mt) {}
+    const IoDescriptor &descriptor() const override { return desc_; }
+    bool read(unsigned, double &) override;
+    bool write(unsigned,double) override { return false; }
+    bool flush() override { return true; }
+    void safe() override {}
 };
 class DigitalPins {
   public:

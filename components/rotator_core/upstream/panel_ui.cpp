@@ -146,6 +146,10 @@ void PanelUi::animateMarker(void *data, int32_t value) {
   motion.shown = float(value) / 1000.f;
   motion.owner->positionMarker(motion.object, motion.shown, true, motion.size);
 }
+void PanelUi::cancelAnimations() {
+  lv_anim_delete(&currentMotion_, animateMarker);
+  lv_anim_delete(&targetMotion_, animateMarker);
+}
 void PanelUi::updateMarker(MarkerMotion &motion, float degrees, bool valid, bool reset, bool shortest) {
   valid = valid && std::isfinite(degrees);
   if (!valid) {
@@ -833,8 +837,8 @@ void PanelUi::updateConnectionIndicator(const PanelView &v,panel::ConnectionWarn
   lv_obj_set_hidden(wifiAp_,compact || !v.wifiAp || showMqtt);
   connectionWarning_=warning;
 }
-void PanelUi::update(const PanelView &v) {
-  const auto shown=presentation_.update(v,lv_tick_get());
+void PanelUi::update(const PanelView &v, panel::Presentation *presentation) {
+  const auto shown=(presentation ? *presentation : presentation_).update(v,lv_tick_get());
   const auto warning=diameter_<320 || !v.connectionIndicators?panel::ConnectionWarning::None:connectionIndicator_.update(v,lv_tick_get());
   if(previousValid_ && previous_==v && presented_==shown) {
     if(warning!=connectionWarning_)updateConnectionIndicator(v,warning);

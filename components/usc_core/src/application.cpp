@@ -1,4 +1,7 @@
 #include "usc/application.hpp"
+#include "usc/settings.hpp"
+#include "usc/setup.hpp"
+#include <algorithm>
 namespace usc {
 namespace {
 std::string json(const JsonDocument &d) {
@@ -48,11 +51,25 @@ bool Application::install(Millis now, std::string &error) {
             forkrot::Form form;
             for (JsonPairConst value : d["settings"].as<JsonObjectConst>())
                 form[value.key().c_str()] = value.value().as<std::string>();
-            if (device->localRotator()->api("/api/settings", form, now).status != 200) {
+            // Establish the model before replaying its complete motion record.
+            bool valid=true;
+            if(auto model=form.find("model");model!=form.end()) {
+                valid=device->localRotator()->api("/api/settings",{{"model",model->second}},now).status==200;
+                form.erase(model);
+            }
+            if (!valid || device->localRotator()->api("/api/settings", form, now).status != 200) {
                 error = "rotator_settings";
                 device.reset();
             }
         }
+        if (device && device->localRotator())
+            for (auto preset:d["presets"].as<JsonArrayConst>()) {
+                auto &core=device->localRotator()->core();
+                if (core.savePreset(preset["slot"]|999u,preset["label"]|"",
+                    {preset["az"]|0.f,preset["el"]|0.f,true,core.model==forkrot::Model::G5500})!=forkrot::Result::Ok) {
+                    error="preset_settings";device.reset();break;
+                }
+            }
         if (!device || !runtime_.add(std::move(device))) {
             runtime_.clear(now);
             factory_.reset();
@@ -114,6 +131,14 @@ bool Application::saveSetup(Configuration next, uint32_t expectedRevision, Milli
         return false;
     }
     restartRequested_ = restartRequired();
+    return true;
+}
+bool Application::saveBrightness(unsigned percent,uint32_t expectedRevision,std::string &error) {
+    if(store_.trial() || config().revision!=expectedRevision){error="config_conflict";return false;}
+    if(percent<5 || percent>100){error="brightness_range";return false;}
+    auto next=config();next.setup["brightness"]=percent;
+    if(store_.stage(std::move(next),expectedRevision,error)!=Result::Success)return false;
+    if(store_.confirm(config().revision,error)!=Result::Success){std::string why;store_.rollback(why);return false;}
     return true;
 }
 bool Application::saveLanguage(std::string_view language, uint32_t expectedRevision,
@@ -204,6 +229,15 @@ HttpResponse Application::request(std::string_view method, std::string_view path
         return {200, state(now)};
     if (method == "GET" && path == "/api/v1/config")
         return {200, encodeConfig(config(), false)};
+    if (method == "GET" && path == "/api/v1/settings-catalog")
+        return {200, settingsCatalog(config())};
+    constexpr std::string_view rotorPrefix = "/api/v1/rotator/";
+    if (method == "GET" && path.starts_with(rotorPrefix) && path.ends_with("/state")) {
+        auto id = path.substr(rotorPrefix.size(), path.size() - rotorPrefix.size() - 6);
+        auto *device = runtime_.find(id);
+        auto *rotor = device ? device->localRotator() : nullptr;
+        return rotor ? HttpResponse{200, rotor->details(now)} : error(404, "local_rotator_required");
+    }
     if (method == "GET" && path == "/api/v1/catalog") {
         JsonDocument d;
         auto a = d.to<JsonArray>();
@@ -227,6 +261,42 @@ HttpResponse Application::request(std::string_view method, std::string_view path
     JsonDocument d;
     if (deserializeJson(d, body.data(), body.size()))
         return error(400, "invalid_json");
+    if(path=="/api/v1/display-settings") {
+        if(!d["brightness"].is<unsigned>() || !d["expectedRevision"].is<uint32_t>())return error(400,"display_fields");
+        std::string why;
+        if(!saveBrightness(d["brightness"],d["expectedRevision"],why))return error(why=="config_conflict"?409:400,why);
+        return {200,state(now)};
+    }
+    return requestPost(path,d.as<JsonVariantConst>(),now);
+}
+HttpResponse Application::requestPost(std::string_view path,JsonVariantConst d,Millis now) {
+    // Keep the dispatcher shallow: configuration replay invokes donor APIs below it.
+    if(path=="/api/v1/config/propose-device") return proposeDeviceRequest(d,now);
+    if(path=="/api/v1/device-settings") return deviceSettingsRequest(d,now);
+    if(path=="/api/v1/command") return deviceCommandRequest(d,now);
+    if(path.starts_with("/api/v1/rotator/")) return nativeRotatorRequest(path,d,now);
+    return configurationRequest(path,d,now);
+}
+HttpResponse Application::configurationRequest(std::string_view path,JsonVariantConst d,Millis now) {
+    if (path == "/api/v1/legacy") {
+        auto *device = runtime_.find(d["device"] | "");
+        auto *rotor = device ? device->protocolRotator() : nullptr;
+        if (!rotor) return error(404, "rotator_required");
+        if (d["reset"] | false) { rotor->protocol().resetSession(); return {200,"{}"}; }
+        if (setupEditing_) return error(423, "setup_editing");
+        if (!d["input"].is<const char *>() || d["input"].as<std::string>().size() > 4096)
+            return error(400,"protocol_size");
+        if (!d["expires"].is<uint32_t>() || int32_t(d["expires"].as<uint32_t>()-now)<=0 ||
+            int32_t(d["expires"].as<uint32_t>()-now)>2000) return error(400,"protocol_expired");
+        const auto input = d["input"].as<std::string>();
+        const auto packet = (d["datagram"] | false) ? rotor->protocol().datagram(input,now)
+                                                  : rotor->protocol().line(input,now,true);
+        JsonDocument out;
+        out["matched"] = packet.matched; out["reply"] = packet.reply;
+        out["result"] = forkrot::Controller::resultName(packet.result);
+        if (packet.matched) runtime_.invalidateControl(d["device"] | "");
+        return {200,json(out)};
+    }
     if (path == "/api/v1/operation") {
         auto r = runtime_.operation(d["device"] | "", d["request"] | "");
         JsonDocument out;
@@ -235,20 +305,6 @@ HttpResponse Application::request(std::string_view method, std::string_view path
         out["result"] = name(r.result);
         out["detail"] = r.detail;
         return {200, json(out)};
-    }
-    if (path == "/api/v1/command") {
-        Command c;
-        std::string why;
-        if (!decodeCommand(d.as<JsonVariantConst>(), c, why))
-            return error(400, why);
-        c.owner = "api:" + c.owner;
-        auto r = runtime_.submit(c, now);
-        JsonDocument out;
-        out["request"] = r.request;
-        out["device"] = r.device;
-        out["result"] = name(r.result);
-        out["detail"] = r.detail;
-        return {status(r.result), json(out)};
     }
     if (path == "/api/v1/config/preview-remove-device") {
         if (!d["expectedRevision"].is<uint32_t>())
@@ -320,9 +376,170 @@ HttpResponse Application::request(std::string_view method, std::string_view path
             return error(503, why);
         return {200, state(now)};
     }
-    // Per-device compatibility API retains motion/PID/preset/calibration settings.
-    constexpr std::string_view prefix = "/api/v1/rotator/";
-    if (path.starts_with(prefix)) {
+    return error(404, "not_found");
+}
+HttpResponse Application::proposeDeviceRequest(JsonVariantConst d,Millis) {
+        if (!d["expectedRevision"].is<uint32_t>() || d["expectedRevision"].as<uint32_t>() != config().revision)
+            return error(409,"config_conflict");
+        DeviceOptions options;
+        const auto o=d["options"];
+        const std::string kind=o["kind"]|"rotator",backend=o["backend"]|"simulation";
+        options.kind=kind=="rotator"?Kind::Rotator:kind=="tuner"?Kind::Tuner:Kind::Matrix;
+        bool backendFound=false;
+        for(auto [name,value]:{std::pair{"simulation",SetupBackend::Simulation},{"yaesu",SetupBackend::Yaesu},
+                              {"separate_pwm",SetupBackend::SeparatePwm},{"dir_pwm",SetupBackend::DirPwm},
+                              {"bts7960",SetupBackend::Bts7960},{"ldg",SetupBackend::Ldg},{"gpio",SetupBackend::Gpio},
+                              {"pcf8575",SetupBackend::Pcf8575},{"pca9685",SetupBackend::Pca9685},{"74hc595",SetupBackend::Shift595}})
+            if(backend==name){options.backend=value;backendFound=true;}
+        if(!backendFound || (kind!="rotator"&&kind!="tuner"&&kind!="matrix"))return error(400,"device_options");
+        if(backend!="simulation" && ((kind=="rotator" && options.backend>=SetupBackend::Ldg) ||
+            (kind=="tuner" && options.backend!=SetupBackend::Ldg) ||
+            (kind=="matrix" && options.backend<SetupBackend::Gpio)))return error(400,"device_backend");
+        options.label=o["label"]|"";options.axes=o["axes"]|2u;options.antennas=o["antennas"]|4u;
+        options.address=o["address"]|0u;options.ptt=o["ptt"]|false;options.inhibit=o["inhibit"]|false;
+        options.tci=o["tci"]|false;options.tciUri=o["tciUri"]|"";options.activeLow=o["activeLow"]|false;
+        auto proposal=proposeDevice(config(),options,jc4880p4Profile());
+        std::string why=proposal.error;
+        for(auto assignment:d["pins"].as<JsonArrayConst>())
+            if(why.empty() && !proposal.setPin(assignment["wire"]|999u,assignment["gpio"]|-1,jc4880p4Profile(),why))break;
+        if(!why.empty())return error(400,why);
+        if(!placeSetupWidget(proposal.config,proposal.id,options.kind))return error(400,"layout_full");
+        why=validateConfiguration(proposal.config);
+        if(why.empty())why=validateBoardConfiguration(proposal.config,jc4880p4Profile());
+        if(!why.empty())return error(400,why);
+        JsonDocument out;
+        deserializeJson(out["config"],encodeConfig(proposal.config,false));out["id"]=proposal.id;
+        auto wiring=out["wiring"].to<JsonArray>();
+        for(unsigned i=0;i<proposal.wiring.size();++i) {
+            const auto &wire=proposal.wiring[i];auto w=wiring.add<JsonObject>();
+            w["wire"]=i;w["label"]=wire.label;w["gpio"]=wire.gpio;w["editable"]=wire.editable;
+            auto choices=w["choices"].to<JsonArray>();
+            if(wire.gpio>=0)choices.add(wire.gpio);
+            for(auto pin:freePins(jc4880p4Profile(),proposal.config,wire.role))choices.add(pin);
+        }
+        return {200,json(out)};
+}
+
+HttpResponse Application::deviceSettingsRequest(JsonVariantConst d,Millis now) {
+        if (!d["expectedRevision"].is<uint32_t>()) return error(400, "expected_revision_required");
+        if (d["expectedRevision"].as<uint32_t>() != config().revision) return error(409, "config_conflict");
+        auto next = config();
+        bool found = false;
+        for (auto device : next.devices.as<JsonArray>())
+            if (std::string_view(device["id"] | "") == std::string_view(d["device"] | "")) {
+                found = true;
+                if (!d["changes"].is<JsonObjectConst>()) return error(400, "settings_fields");
+                for (auto pair : d["changes"].as<JsonObjectConst>()) {
+                    const auto rule=deviceSettingRule(device,pair.key().c_str());
+                    if(!rule)return error(400,"setting_unknown");
+                    if(auto why=validateSettingValue(*rule,pair.value());!why.empty())return error(400,why);
+                    settingValue(device,pair.key().c_str()).set(pair.value());
+                }
+                // Donor tables are complete atomic objects, including their disabled defaults.
+                if (std::string_view(device["kind"] | "") == "tuner") {
+                    auto tuning = device["tuningSettings"];
+                    if (!tuning.isNull()) {
+                        if (tuning["auto_fallback"].isNull()) tuning["auto_fallback"] = false;
+                        if (tuning["swr_threshold"].isNull()) tuning["swr_threshold"] = 2.;
+                    }
+                    auto antennas = device["antennaSettings"];
+                    if (!antennas.isNull()) {
+                        if (antennas["enabled"].isNull()) antennas["enabled"] = false;
+                        auto bands = antennas["bands"].as<JsonArray>();
+                        if (bands.isNull()) bands = antennas["bands"].to<JsonArray>();
+                        while (bands.size() < 11) bands.add(0);
+                        for (auto band : bands) if (band.isNull()) band.set(0);
+                    }
+                }
+            }
+        if (!found) return error(404, "device_not_found");
+        std::string why;
+        if (!saveSetup(std::move(next), d["expectedRevision"], now, why)) return error(400, why);
+        return {200, state(now)};
+}
+
+HttpResponse Application::deviceCommandRequest(JsonVariantConst d,Millis now) {
+        Command c;
+        std::string why;
+        if (!decodeCommand(d.as<JsonVariantConst>(), c, why))
+            return error(400, why);
+        if(setupEditing_ && c.op!=Op::Stop && c.op!=Op::Release)return error(423,"setup_editing");
+        if (c.op==Op::SavePreset && store_.trial()) return error(409,"config_conflict");
+        c.owner = "api:" + c.owner;
+        auto *device=runtime_.find(c.device);
+        auto *rotor=device?device->localRotator():nullptr;
+        std::array<forkrot::Preset,4> previousPresets;
+        if (rotor) previousPresets=rotor->core().presets;
+        auto r = runtime_.submit(c, now);
+        if (c.op==Op::SavePreset && r.result==Result::Success && rotor) {
+            auto next=config();
+            for(auto d:next.devices.as<JsonArray>())if(c.device==(d["id"]|"")) {
+                auto list=d["presets"].to<JsonArray>();
+                for(unsigned i=0;i<4;++i) {
+                    const auto &p=rotor->core().presets[i];
+                    if(p.label.empty())continue;
+                    auto item=list.add<JsonObject>();item["slot"]=i;item["label"]=p.label;
+                    item["az"]=p.target.az;item["el"]=p.target.el;
+                }
+            }
+            const auto revision=config().revision;
+            if (store_.stage(std::move(next),revision,why)!=Result::Success ||
+                store_.confirm(config().revision,why)!=Result::Success) {
+                rotor->core().presets=previousPresets;
+                if(store_.trial()){std::string recovery;store_.rollback(recovery);}
+                runtime_.amendOperation(c,Result::Unavailable,why.empty()?"preset_storage":why);
+                return error(503,why.empty()?"preset_storage":why);
+            }
+        }
+        JsonDocument out;
+        out["request"] = r.request;
+        out["device"] = r.device;
+        out["result"] = name(r.result);
+        out["detail"] = r.detail;
+        return {status(r.result), json(out)};
+}
+
+HttpResponse Application::nativeRotatorRequest(std::string_view path,JsonVariantConst d,Millis now) {
+    if(path.ends_with("/settings"))return nativeSettingsRequest(path,d,now);
+    return nativeActionRequest(path,d,now);
+}
+HttpResponse Application::nativeSettingsRequest(std::string_view path, JsonVariantConst d, Millis now) {
+    const auto rest = path.substr(std::string_view("/api/v1/rotator/").size());
+    const auto slash = rest.find('/');
+    if (slash == rest.npos || rest.substr(slash + 1) != "settings")
+        return error(404, "not_found");
+    auto *device = runtime_.find(rest.substr(0, slash));
+    auto *rotor = device ? device->localRotator() : nullptr;
+    if (!rotor) return error(400, "remote_configuration_unavailable");
+    uint64_t epoch = 0;
+    if (!decodeEpoch(d["epoch"], epoch) || epoch != rotor->snapshot(now).epoch)
+        return error(409, "context_changed");
+    JsonDocument update;
+    update["device"] = rest.substr(0, slash);
+    update["expectedRevision"].set(d["expectedRevision"]);
+    JsonVariantConst configured;
+    for (auto item : config().devices.as<JsonArrayConst>())
+        if (rest.substr(0, slash) == std::string_view(item["id"] | "")) configured = item;
+    for (auto item : d["form"].as<JsonObjectConst>()) {
+        const auto setting = "settings." + std::string(item.key().c_str());
+        const auto rule = deviceSettingRule(configured, setting);
+        if (!rule) return error(400, "setting_unknown");
+        if (rule->type == SettingType::Number) {
+            float number;
+            if (!forkrot::number(item.value().as<std::string>(), number))
+                return error(400, "setting_range");
+            update["changes"][setting] = number;
+        } else if (rule->type == SettingType::Boolean) {
+            const auto value = item.value().as<std::string>();
+            if (value != "true" && value != "false" && value != "0" && value != "1")
+                return error(400, "setting_boolean");
+            update["changes"][setting] = (value == "true" || value == "1");
+        } else update["changes"][setting].set(item.value());
+    }
+    return deviceSettingsRequest(update.as<JsonVariantConst>(), now);
+}
+HttpResponse Application::nativeActionRequest(std::string_view path,JsonVariantConst d,Millis now) {
+    constexpr std::string_view prefix="/api/v1/rotator/";
         auto rest = path.substr(prefix.size());
         auto slash = rest.find('/');
         if (slash == rest.npos)
@@ -337,6 +554,12 @@ HttpResponse Application::request(std::string_view method, std::string_view path
         uint64_t epoch = 0;
         if (!decodeEpoch(d["epoch"], epoch) || epoch != rotor->snapshot(now).epoch)
             return error(409, "context_changed");
+        const std::string endpoint(rest.substr(slash+1));
+        const bool persist=endpoint=="settings" ||
+            ((endpoint=="motion/autotune" || endpoint=="motion/coast") && std::string_view(d["form"]["action"]|"")=="apply");
+        if(setupEditing_ && std::string_view(d["form"]["action"]|"")!="cancel")return error(423,"setup_editing");
+        if(persist && (store_.trial() || !d["expectedRevision"].is<uint32_t>() ||
+            d["expectedRevision"].as<uint32_t>()!=config().revision))return error(409,"config_conflict");
         forkrot::Form form;
         for (JsonPairConst p : d["form"].as<JsonObjectConst>())
             form[p.key().c_str()] = p.value().as<std::string>();
@@ -346,12 +569,24 @@ HttpResponse Application::request(std::string_view method, std::string_view path
                                            core.motionEpoch[1], uint64_t(core.mode)};
         };
         auto before = context();
+        const auto originalMotion=rotor->core().motionSettings;
+        const auto originalSpeeds=rotor->core().speeds;
         auto response = rotor->api("/api/" + std::string(rest.substr(slash + 1)), form, now);
         if (context() != before)
             runtime_.invalidateControl(rest.substr(0, slash));
+        if(persist && response.status==200) {
+            auto next=config();JsonDocument details;deserializeJson(details,rotor->details(now));
+            for(auto device:next.devices.as<JsonArray>())if(rest.substr(0,slash)==std::string_view(device["id"]|""))
+                device["settings"].set(details["settings"]);
+            std::string why;
+            if(store_.stage(std::move(next),config().revision,why)!=Result::Success ||
+                store_.confirm(config().revision,why)!=Result::Success) {
+                rotor->shutdown(now);rotor->core().motionSettings=originalMotion;rotor->core().speeds=originalSpeeds;
+                if(store_.trial()){std::string recovery;store_.rollback(recovery);}
+                return error(503,why.empty()?"settings_storage":why);
+            }
+        }
         return {response.status, response.body};
-    }
-    return error(404, "not_found");
 }
 std::string SimulationFactory::validate(const Configuration &c) const {
     for (auto d : c.devices.as<JsonArrayConst>())

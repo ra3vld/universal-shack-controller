@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
+#include <cstdlib>
 LV_FONT_DECLARE(crowpanel_font_22)
 LV_FONT_DECLARE(panel_font_18)
 LV_FONT_DECLARE(panel_font_28)
@@ -86,6 +87,7 @@ void SetupView::page(Page p) {
     dirty_ = true;
 }
 void SetupView::cancelInput() {
+    pendingAction_={};
     down_ = false;
     pendingRelease_ = true;
     lv_indev_reset(pointer_, nullptr);
@@ -133,6 +135,7 @@ void SetupView::addDevice() {
     begin(false);
 }
 void SetupView::finish() {
+    const bool layoutEditing=page_>=Page::LayoutList && page_<=Page::WidgetSmallOptions;
     discovery_.cancel();
     coordinator_.edit().setup["language"] = ru_ ? "ru" : "en";
     if (!coordinator_.finish(now_, error_)) {
@@ -142,6 +145,7 @@ void SetupView::finish() {
         return;
     }
     mqtt_.keep();
+    if(layoutEditing)requestedPage_=editPage_;
     page(app_.restartRequested() ? Page::Restart : Page::Hidden);
     if (!app_.restartRequested())
         mainScreen();
@@ -205,8 +209,10 @@ lv_obj_t *SetupView::button(lv_obj_t *parent, int x, int y, int w, int h, const 
         o,
         [](lv_event_t *e) {
             auto *a = static_cast<Action *>(lv_event_get_user_data(e));
-            if (a->choose) a->choose();
-            else a->self->action(a->id);
+            // Run persistence/reconfiguration after the LVGL input stack unwinds.
+            // Сохранение и перенастройка выполняются после возврата из ввода LVGL.
+            if (a->choose) a->self->pendingAction_=[action=a]{action->choose();};
+            else a->self->pendingAction_=[self=a->self,id=a->id]{self->action(id);};
         },
         LV_EVENT_CLICKED, a.get());
     actions_.push_back(std::move(a));
@@ -282,6 +288,8 @@ void SetupView::numberChoices(lv_obj_t *parent, int &y, const std::string &name,
 lv_obj_t *SetupView::list() {
     auto *o = box(root_, 24, 80, 752, 310);
     lv_obj_set_scrollable(o, true);
+    lv_obj_set_scroll_momentum(o, false);
+    lv_obj_set_scroll_elastic(o, false);
     lv_obj_set_scroll_dir(o, LV_DIR_VER);
     list_ = o;
     return o;
@@ -636,9 +644,28 @@ void SetupView::action(int id) {
         page(Page::ButtonActions);
         break;
     case 100:
+        if (keyboardBack_ == Page::SettingsFields && !editPath_.empty()) {
+            auto value = editSetting(editPath_);
+            if (editField_.type == "number") {
+                char *end = nullptr;
+                const double number = std::strtod(editValue_.c_str(), &end);
+                if (end == editValue_.c_str() || *end || !std::isfinite(number) ||
+                    number < editField_.minimum || number > editField_.maximum) {
+                    error_ = "setting_range"; dirty_ = true; break;
+                }
+                value.set(number);
+            } else value.set(editValue_);
+            editPath_.clear();
+        }
         page(keyboardBack_);
         editing_ = nullptr;
         break;
+    case 130: startEditor(false); break;
+    case 131: startEditor(true); break;
+    case 132: openMenu(); break;
+    case 133:
+        editBrightness_=app_.config().setup["brightness"]|100u;presentationRevision_=app_.config().revision;
+        page(Page::DisplayOptions);break;
     case 110:
         coordinator_.begin(now_);
         page(Page::RemoveDevices);
@@ -725,6 +752,13 @@ void SetupView::build() {
     lv_obj_set_style_bg_opa(root_, LV_OPA_COVER, 0);
     if (page_ == Page::Hidden)
         return;
+    if (page_ >= Page::Faults) {
+        buildEditors();
+        if(!error_.empty())label(root_,28,393,744,errorText(error_,ru_),18,0xf3b16a);
+        if(list_ && restoreScroll_>=0){lv_obj_update_layout(list_);lv_obj_scroll_to_y(list_,restoreScroll_,LV_ANIM_OFF);}
+        restoreScroll_=-1;
+        return;
+    }
     if (page_ == Page::Conflict) {
         title(tr("Настройки изменились", "Configuration changed"));
         label(root_, 35, 135, 730,
@@ -752,10 +786,13 @@ void SetupView::build() {
     if (page_ == Page::Menu) {
         title(tr("Настройки", "Settings"));
         auto *content = list();
-        button(content, 12, 12, 728, 56, "Wi-Fi", 3);
-        button(content, 12, 80, 728, 56, tr("Мастер настройки", "Setup wizard"), 1, true);
-        button(content, 12, 148, 728, 56, tr("Добавить устройство", "Add a device"), 2);
-        button(content, 12, 216, 728, 56, tr("Удалить устройство", "Remove a device"), 110);
+        button(content, 12, 12, 350, 56, tr("Настроить устройство", "Edit a device"), 130,true);
+        button(content, 378, 12, 350, 56, tr("Раскладка экрана", "Display layout"), 131,true);
+        button(content, 12, 80, 350, 56, tr("Добавить устройство", "Add a device"), 2);
+        button(content, 378, 80, 350, 56, tr("Удалить устройство", "Remove a device"), 110);
+        button(content, 12, 148, 350, 56, "Wi-Fi", 3);
+        button(content, 378, 148, 350, 56, tr("Мастер настройки", "Setup wizard"), 1);
+        button(content, 12, 216, 350, 56, tr("Яркость экрана", "Display brightness"), 133);
         footer(4, tr("Основной экран", "Dashboard"), 0, "");
         if (!error_.empty())
             label(root_, 28, 393, 744, errorText(error_, ru_), 18, 0xf3b16a);
@@ -812,6 +849,7 @@ void SetupView::build() {
 }
 void SetupView::render(Millis now) {
     now_ = now;
+    if(pendingAction_){auto action=std::move(pendingAction_);pendingAction_={};action();}
     if (down_ && elapsed(now, lastInput_, 150))
         cancelInput();
     if (pendingRelease_) {

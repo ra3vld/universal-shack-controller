@@ -1,4 +1,4 @@
-set(ui_sources src/frame.cpp src/screen.cpp src/wifi_view.cpp src/setup_view.cpp src/setup_pages.cpp src/native_form.cpp src/setup_font.cpp src/display_fonts.cpp src/widget_fonts.cpp ../rotator_core/upstream/panel_ui.cpp ../rotator_core/upstream/panel_ui_ota.cpp ../rotator_core/upstream/panel_fonts.cpp)
+set(ui_sources src/frame.cpp src/screen.cpp src/wifi_view.cpp src/setup_view.cpp src/setup_pages.cpp src/editors.cpp src/native_form.cpp src/setup_font.cpp src/display_fonts.cpp src/widget_fonts.cpp ../rotator_core/upstream/panel_ui.cpp ../rotator_core/upstream/panel_ui_ota.cpp ../rotator_core/upstream/panel_fonts.cpp)
 file(GLOB old_fonts ../rotator_core/upstream/crowpanel_font*.cpp)
 if(USC_HOST)
   add_library(usc_ui STATIC ${ui_sources} ${old_fonts})
@@ -12,4 +12,4 @@ else()
   target_compile_options(${COMPONENT_LIB} PRIVATE -O2)
 endif()
 
-set_source_files_properties(src/setup_view.cpp src/setup_pages.cpp PROPERTIES COMPILE_OPTIONS "-Werror=frame-larger-than=4096;-fstack-usage")
+set_source_files_properties(src/setup_view.cpp src/setup_pages.cpp src/editors.cpp src/screen.cpp PROPERTIES COMPILE_OPTIONS "-Werror=frame-larger-than=4096;-fstack-usage")

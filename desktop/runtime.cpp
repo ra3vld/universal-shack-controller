@@ -79,7 +79,7 @@ int main(int argc, char **argv) {
         wifi.tick(now);
         mqtt.tick(now);
         discovery.tick(now);
-        if (elapsed(now, rendered, 40)) {
+        if (elapsed(now, rendered, 33)) {
             screen.render(now);
             rendered = now;
         }

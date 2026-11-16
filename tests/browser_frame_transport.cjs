@@ -7,6 +7,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
  try{
   const page=await browser.newPage({viewport:{width:1440,height:1080}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(process.env.USC_PREVIEW_URL||'http://127.0.0.1:8091');
+  await page.locator('#displayMirror > summary').click();
   await page.waitForFunction(()=>window.uscPerformance?.uniqueFrames>=5);
   const api=(path,body)=>page.evaluate(async({path,body})=>{const r=await fetch('/api/v1/'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json','X-USC-Request':'1'},body:body===undefined?undefined:JSON.stringify(body)});if(!r.ok)throw Error(await r.text());return r.json();},{path,body});
   const state=await api('state');assert(state.devices.length&&state.devices.every(d=>d.simulated),'Simulation-only test');
@@ -38,6 +39,11 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
    return{rows,rejected};
   });
   assert.deepEqual(streamChecks.rows,[900000001,900000002]);assert.equal(streamChecks.rejected,3);
+  // Restore the real stream after deliberately replacing decoder baselines.
+  await page.locator('#displayMirror > summary').click();await page.waitForTimeout(100);
+  const recovered=await page.evaluate(()=>uscPerformance.uniqueFrames);
+  await page.locator('#displayMirror > summary').click();
+  await page.waitForFunction(n=>uscPerformance.uniqueFrames>=n+5,recovered);
   const cdp=await page.context().newCDPSession(page);
   await cdp.send('Network.enable');await cdp.send('Network.emulateNetworkConditions',{offline:false,latency:4,downloadThroughput:400000,uploadThroughput:400000});
   const reply=await api('command',{device:rotor.id,request:'frame-motion-'+Date.now(),owner:'qa-frame',epoch:rotor.epoch,expires:state.now+1500,op:'target',a:rotor.az<225?350:30,b:90});

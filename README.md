@@ -4,6 +4,8 @@
 
 Modular controller for rotators, LDG antenna tuners and relay antenna matrices. The first board is the Guition JC4880P443C_I_W (ESP32-P4 + ESP32-C6), using an 800×480 landscape display, ESP-IDF 5.5.5 and LVGL 9.6.0.
 
+The browser opens an independent control dashboard with full device cards side by side. Use **Web widget layout** to arrange full, medium and small cards; these changes do not alter the display layout. Each card's gear opens grouped device settings. The optional **Device screen** viewer provides remote touch access to the panel. See the [feature inventory](docs/features.md) and [operating guide](docs/operation.md).
+
 The screen contains a configurable viewport, initially 5×3 cells. Its field can be larger (up to 64×64 cells), with independent horizontal and vertical scrolling. Arrange full, compact, value, button and status widgets in the browser. Use a 3×3 G5500 widget with six remaining cells, fifteen small widgets, or another arrangement. Fit preserves proportions; Stretch scales both axes independently. Adaptive currently falls back to Fit.
 
 Drag a widget title, empty space or the bottom rail to scroll. Device gestures retain their original widget until release, including when crossing another widget. Manual movement uses a renewable lease; lost touch cancels it. Use the page selector in the browser or tap the left/right ends of the bottom rail to change pages.
@@ -36,8 +38,8 @@ For a host build without ESP-IDF, obtain LVGL v9.6.0 separately and pass `--lvgl
 
 1. On the welcome screen, tap **Connect Wi-Fi**, select your network and enter its password using the on-screen keyboard. Choose automatic addressing (DHCP) or enter a static IP address, subnet mask, gateway and optional DNS. After connection succeeds, tap **Keep connection** to save it. On first setup the device then opens the MQTT, devices and physical-controls wizard.
 2. Open the displayed station address in your browser. Alternatively, join the `USC-xxxxxx` access point using the displayed eight-digit password and open **http://192.168.4.1**. Leading zeros are part of the password.
-3. Enter device and I/O bindings in **Devices & I/O**. [Configuration reference](docs/configuration.md) describes channels and examples.
-4. Arrange widgets in **Layout**. Choose the visible grid, field dimensions, widget positions, sizes and scale mode. Drag tiles to move them; drag their bottom-right corner to resize. Automatic placement uses 3×3 cells for a full rotator and 2×2 for a full tuner. The setup wizard extends the field when needed. The full tuner has two vertical power meters with numeric values below; its SWR reading and control buttons remain visible. Explicitly selected compact widgets keep their compact size. Switcher buttons show antenna numbers (1, 2, …) and OFF, with the largest text that fits each button.
+3. Add devices through **Devices & I/O → Add a device**, review their proposed wiring, and save. Use **Hardware buses and channels** to edit I/O assignments; advanced JSON remains available. [Configuration reference](docs/configuration.md) describes channels and examples.
+4. Arrange panel widgets in **Display layout**, or open **Settings → Layout** on the panel. Choose the visible grid, field dimensions, widget positions, sizes and scale mode. In the browser, drag tiles to move them or their bottom-right corner to resize. Automatic placement uses 3×3 cells for a full rotator and 2×2 for a full tuner and extends the field when needed. Configure browser cards separately through **Web widget layout** on the dashboard.
 5. Select **Apply trial**, check the result, then **Keep changes** within three minutes. Unconfirmed changes are discarded on timeout or restart. **Restore saved** discards the trial.
 6. Network and physical-device changes made in the browser take effect after confirmation and **Restart controller**. Layout changes apply immediately. Wi-Fi configured on the device applies immediately and is saved separately after a successful connection. A restart stops active controls.
 
@@ -54,9 +56,9 @@ The wizard supports MQTT connection tests, UDP/MQTT device search, Yaesu and PWM
 - Local G5500/G800 control core, motion profiles, limits, manual leases, presets, PID/autotune compatibility API and the original full circular renderer.
 - Local LDG UART protocol/controller, antenna and tuning automation, TCI telemetry, memory/full tune, bypass, modes and two antenna ports.
 - Remote G5500 HUD over UDP, UART and RS-485; legacy Remote-LDGControl over HTTP/MQTT; USC devices over UDP/MQTT.
-- GPIO, 74HC595 chains, PCF8575 and PCA9685 channel drivers. Relay matrices support ordinary/latching relays, per-input inhibit, break-before-make, PTT/TCI/RF checks and frequency rules.
+- GPIO, ADC, LEDC, 74HC595, PCF8575, PCA9685, MT6701 and AS5600 drivers. Relay matrices support ordinary/latching relays, per-input inhibit, break-before-make, PTT/TCI/RF checks and frequency rules.
 - [HTTP/USC API](docs/api.md), [USB control API](docs/usb-api.md), binary OTA upload, confirmed/trial configuration, desktop simulation and English/Russian browser interface.
 
-This is an initial integration, with [explicit compatibility limits](docs/compatibility.md). It does **not yet provide complete feature parity** with both donor applications. See that table before replacing an existing controller.
+The [donor inventory](docs/features.md) describes the transferred functions; [compatibility limits](docs/compatibility.md) list the justified omissions and available alternatives. Check these before replacing an existing controller.
 
 GPL-3.0-or-later; see [NOTICE](NOTICE) and the retained component licenses.

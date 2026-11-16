@@ -39,6 +39,14 @@ class Application {
     bool restore(Millis, std::string &);
     std::function<void(Millis)> beforeChange_;
     bool install(Millis, std::string &);
+    [[gnu::noinline]] HttpResponse requestPost(std::string_view,JsonVariantConst,Millis);
+    [[gnu::noinline]] HttpResponse configurationRequest(std::string_view,JsonVariantConst,Millis);
+    [[gnu::noinline]] HttpResponse proposeDeviceRequest(JsonVariantConst,Millis);
+    [[gnu::noinline]] HttpResponse deviceSettingsRequest(JsonVariantConst,Millis);
+    [[gnu::noinline]] HttpResponse deviceCommandRequest(JsonVariantConst,Millis);
+    [[gnu::noinline]] HttpResponse nativeSettingsRequest(std::string_view,JsonVariantConst,Millis);
+    [[gnu::noinline]] HttpResponse nativeActionRequest(std::string_view,JsonVariantConst,Millis);
+    [[gnu::noinline]] HttpResponse nativeRotatorRequest(std::string_view,JsonVariantConst,Millis);
 
   public:
     Application(ConfigStorage &storage, DeviceFactory &factory, uint64_t boot)
@@ -46,6 +54,7 @@ class Application {
     bool begin(Millis, std::string &);
     bool saveWifi(const WifiSettings &, uint32_t expectedRevision, Millis, std::string &);
     bool saveLanguage(std::string_view, uint32_t expectedRevision, std::string &);
+    bool saveBrightness(unsigned, uint32_t expectedRevision, std::string &);
     bool saveSetup(Configuration, uint32_t expectedRevision, Millis, std::string &);
     bool restartRequested() const {
         return restartRequested_;

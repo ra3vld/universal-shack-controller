@@ -83,6 +83,9 @@ Reply Runtime::operation(std::string_view device, std::string_view request) cons
             return e.reply;
     return {std::string(request), std::string(device), Result::Unknown, "operation_not_retained"};
 }
+void Runtime::amendOperation(const Command &command,Result result,std::string_view detail) {
+    for(auto &entry:recent_)if(entry.command==command){entry.reply.result=result;entry.reply.detail=detail;return;}
+}
 void Runtime::tick(Millis now) {
     for (auto &d : devices_)
         d->tick(now);

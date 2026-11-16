@@ -460,6 +460,39 @@ static void squareTuner() {
     }
 }
 
+static void mediumControls() {
+    struct Fixture final:Device {
+        Snapshot state;std::vector<Command> commands;
+        Fixture(std::string id,Kind kind) {
+            state.id=id;state.label=id;state.kind=kind;state.epoch=7;
+            state.connected=state.simulated=true;state.mode="manual";state.ageMs=0;
+            state.capabilities.el=state.capabilities.az=state.capabilities.variableSpeed=true;
+            state.capabilities.ports=2;state.az=30;state.el=60;
+        }
+        Snapshot snapshot(Millis now)const override {auto out=state;out.sampledAt=now;return out;}
+        Reply command(const Command &c,Millis)override {commands.push_back(c);return {c.request,c.device,Result::Success,{}};}
+        void tick(Millis)override {} void shutdown(Millis)override {}
+    };
+    auto config=demoConfiguration();auto &page=config.layout.pages[0];
+    page.widgets={{"rotor-medium","rotator.compact","rotor",0,0,2,1},
+                  {"tuner-medium","tuner.compact","tuner",2,0,2,1}};
+    Storage saved;saved.write("good",encodeConfig(config));SimulationFactory factory;
+    Application app(saved,factory,19);std::string error;assert(app.begin(0,error));app.runtime().clear(0);
+    auto rotor=std::make_unique<Fixture>("rotor",Kind::Rotator);auto *r=rotor.get();app.runtime().add(std::move(rotor));
+    auto tuner=std::make_unique<Fixture>("tuner",Kind::Tuner);auto *t=tuner.get();app.runtime().add(std::move(tuner));
+    Screen screen(app);Millis now=1;screen.render(now);Viewport viewport;viewport.set(page,800,480);
+    auto touch=[&](const Widget &w,bool down,Point local){screen.touch({true,down,viewport.transform(w).toScreen(local),now+=20,0});};
+    const auto buttons=widgetButtons(page.widgets[1],t->state);assert(buttons.size()==5);
+    for(const auto &b:buttons){Point p{b.rect.x+b.rect.w/2,b.rect.y+b.rect.h/2};touch(page.widgets[1],true,p);touch(page.widgets[1],false,p);assert(t->commands.back().op==b.op&&t->commands.back().index==b.index);}
+    screen.page(0,++now); // A cancelled context must accept the first fresh axis tap.
+    touch(page.widgets[0],true,{110,90});touch(page.widgets[0],false,{110,90});screen.render(++now);
+    touch(page.widgets[0],true,{180,90});assert(!r->commands.empty());assert(r->commands.back().op==Op::Jog&&r->commands.back().a==0&&r->commands.back().b>0);
+    touch(page.widgets[0],false,{180,90});assert(r->commands.back().op==Op::Release);
+    touch(page.widgets[0],true,{100,48});touch(page.widgets[0],true,{210,48});
+    assert(r->commands.back().op==Op::Jog&&r->commands.back().a==0&&r->commands.back().b>0&&r->commands.back().absoluteSpeed);
+    touch(page.widgets[0],false,{210,48});assert(r->commands.back().op==Op::Release);
+    capture(screen,"medium-controls");
+}
 static void switcherText() {
     for (auto type : {"matrix.compact", "matrix.full", "button"}) {
         auto base = demoConfiguration();
@@ -621,6 +654,7 @@ int main() {
     rotatorSelection();
     statusLine();
     squareTuner();
+    mediumControls();
     switcherText();
     std::cout
         << "Rendered input, source ownership, lease expiry, pan, matrix pages and epochs passed\n";

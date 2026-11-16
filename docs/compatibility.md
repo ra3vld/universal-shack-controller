@@ -1,29 +1,22 @@
 # Compatibility and limits
 
-[Русская версия](compatibility.ru.md) · [Home](../README.md)
+[Русская версия](compatibility.ru.md) · [Home](../README.md) · [Feature inventory](features.md)
 
-The current firmware is an initial working integration. The following distinctions matter when replacing a donor controller.
+USC uses a multi-device configuration and API. The [inventory](features.md) lists 84 donor capabilities and identifies the available interface for each. The installed board profile is JC4880P443C_I_W, ESP32-P4 with an ESP32-C6 Wi-Fi coprocessor, landscape 800×480.
 
-| Feature | Current support |
-|---|---|
-| G5500 motion, PID, coast/limit logic, presets, manual owner/lease | Original portable code integrated; commands operate through the USC runtime |
-| G5500 full circular screen | Original renderer and hit geometry; Fit/Stretch wrapper |
-| G5500 settings, autotune and preset API | Native runtime API available; settings can be loaded from device configuration; complete persistent settings editor/migration remains unavailable |
-| G5500 HUD | Client to existing G5500 firmware via UDP/UART/RS-485; P4 does not yet expose a legacy HUD server for its local axes |
-| GS-232, rotctld, N1MM, PstRotator | Original parsers/tests imported; dedicated network listeners are not connected |
-| Buttons / joystick | On-device setup, GPIO/PCF8575 and ADC2, fixed device binding, held control/neutral rearming; no joystick calibration |
-| Encoder / Bluetooth SPP | Not connected; P4 has no classic Bluetooth SPP |
-| LDG protocol, tune, bypass, antenna/mode, TCI policies | Portable IDF implementation integrated with UART and remote legacy adapters |
-| LDG meter presentation | Full/compact/value widgets; full widget uses FWD/REF bars, fixed 1000 W linear range; original alternative meter styles and runtime scale selection are not exposed |
-| Matrix | M×N patterns, ordinary/latching coils, PTT/inhibit, TCI/RF gates, feedback, band rules; whole-matrix break-before-make |
-| GPIO / PCF8575 / PCA9685 / 74HC595 | Local drivers and resource validation; ADC1/ADC2 feedback and native LEDC PWM |
-| Runtime layout / pages / independent field / gesture ownership | Implemented; browser editor, shared render/hit transform |
-| Adaptive layout | Falls back to Fit; per-widget adaptive redesign is not implemented |
-| Different screens / MCU | Core and rendering are portable; only JC4880P4 has an installed physical board profile |
-| Wi-Fi, MQTT TLS, HTTP API, mDNS, binary OTA | P4 adapters present; C6 slave firmware is a prerequisite |
-| Device wizard | MQTT, UDP/MQTT discovery, local devices, JP1, inputs, automatic widgets and dashboard handoff |
-| On-device Wi-Fi setup | Network scan, keyboard, DHCP/static IPv4, connection check and confirmed save; fallback AP with generated eight-digit password |
-| Home Assistant discovery, original cloud/USB installer, scheduled OTA, original diagnostics/logging pages | Not ported |
-| Amplifiers / transceivers | No device modules yet; TCI is currently a telemetry/safety source |
+The following donor capabilities are deliberately not presented as complete ports:
 
-The desktop checks software behavior with simulated devices. An ESP-IDF build proves compilation/linking, not physical operation. Before using connected equipment, verify display/touch orientation, C6 link, I/O idle levels and inhibit polarity, sensor endpoints, STOP/lease timeout under load, relay feedback and loss-of-link behavior on the assembled station. Render/control scheduling and memory headroom on actual P4 hardware still need measurement.
+| Reference | Scope | Reason and usable alternative |
+|---|---|---|
+| E1 | Other donor MCU/display profiles, LCD1602, camera, LAN8720/W5500, Bluetooth SPP/HC-05, panel rotation and ambient-light brightness | Their board drivers, electrical pin assignments and memory/display configurations do not describe this P4 panel; P4/C6 also cannot provide Classic SPP. Use the supported P4 display, manual brightness, Wi-Fi and wired/network APIs; retain the donor firmware on its own supported board. |
+| E2 | Exact donor HTTP/WebSocket/USB command contracts, LDGControl-IDF HTTP API v2 remote panels and Logger Bridge compatibility | USC commands address multiple devices and use USC epochs, revisions and operation results; the existing LDG adapters implement the older Remote-LDGControl HTTP/MQTT contract. A v2 adapter must preserve source tokens, recipient uptime, deduplication and completion reconciliation before it can be advertised as compatible. Use USC/1 between USC controllers, or keep both ends of an LDGControl-IDF v2 installation on that firmware. |
+| E3 | P4 as a legacy G5500 HUD server, Modbus RTU/token arbitration and radio AUX/BUSY gating | Current G5500 transport bindings are clients to existing controllers; they do not assign separate legacy server identities/arbitration to multiple local devices. UDP/UART/RS-485/MQTT HUD clients and USC/1 peers are available; transparent radio UART can carry HUD frames but has no AUX/BUSY gate. |
+| E4 | Physical quadrature encoder and joystick endpoint/centre calibration workflow | The P4 input adapter currently provides debounced buttons and normalized centred ADC joysticks, rather than the donor encoder backend and joystick calibration records. Use touch/web targets, buttons or a centred 0–1 joystick with dead zone/inversion; do not assume stored donor calibration is imported. |
+| E5 | Periodic N1MM position reports to a separate host | The selected logger target has command/query listeners, but the donor's separate scheduled report destination is not connected. Applications can query the GS-232/rotctld listener or USC API. |
+| E7 | Donor MQTT telemetry/command topics and Home Assistant MQTT Discovery | USC currently exchanges versioned peer packets and discovery records; donor HA payloads assume a single tuner/rotator and are not emitted for USC's multi-device catalogue. MQTT/TLS, NTP and configured peers work independently; HA discovery entities need a dedicated USC mapping. |
+| E8 | Automatic donor NVS import, signed release manifests, release/URL installation, scheduled release checks, ArduinoOTA, original web/USB installers and cloud linking | Donor NVS schemas, board images, partition layouts, release manifests and signing identities belong to different applications/boards. Reusing them would misidentify settings or images. Configure USC devices explicitly and upload the P4 application BIN through the authenticated HTTP or framed USB API; inactive-slot validation and bootloader rollback are available. |
+| E9 | Donor diagnostic pages, persistent reboot/measurement histories and triple-Reset repair mode | The donor diagnostics/recovery services depend on their firmware's storage and startup machinery. USC provides current device/system errors, USB access, a fallback AP, trial rollback, image identity and rendering/stack diagnostics, but does not reproduce those histories or the three-Reset gesture. |
+
+A successful build, a simulator run, a frame captured from P4 and network-controller telemetry are different checks. ADC, magnetic sensors, motor stages, relay feedback and RF interlocks must be checked on the relevant assembled hardware. The UI does not label a simulated device as physical.
+
+Local settings, presets and applied autotune/coast results use USC's confirmed configuration. Existing native-device settings and the display layout can be edited on the panel; the browser additionally provides grouped settings, multipoint calibration and experiment controls. Remote motor settings remain on their owning controller, accessed through the configured HTTP proxy or its own settings page.

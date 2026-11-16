@@ -50,6 +50,7 @@ class HudRotator final : public Device, public forkrot::HudTransport {
     std::function<bool(const uint8_t *, size_t)> send_;
 
   public:
+    Rotator *protocolRotator() override { return &rotor_; }
     HudRotator(DeviceId, std::string, uint64_t boot, uint64_t localNode, uint64_t remoteNode,
                forkrot::HudEndpoint, std::function<bool(const uint8_t *, size_t)>);
     bool sendHud(const forkrot::HudEndpoint &, const uint8_t *, size_t) override;

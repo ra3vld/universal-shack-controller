@@ -12,6 +12,7 @@ class RotatorIo {
   public:
     virtual ~RotatorIo() = default;
     virtual bool position(unsigned axis, double &degrees) = 0;
+    virtual bool raw(unsigned, double &) { return false; }
     virtual bool drive(unsigned axis, double signedOutput) = 0;
     virtual void stop() = 0;
 };
@@ -42,6 +43,7 @@ class Rotator final : public Device {
         return calibration_;
     }
     forkrot::Response api(std::string path, const forkrot::Form &, Millis);
+    std::string details(Millis) const;
     Snapshot snapshot(Millis) const override;
     Reply command(const Command &, Millis) override;
     void tick(Millis) override;
@@ -79,12 +81,14 @@ class LdgTuner final : public Device {
 };
 class SimulatedTuner final : public Device {
     Snapshot state_;
+    Millis tuneAt_ = 0, tuneDuration_ = 0, tickAt_ = 0;
+    bool tuned_ = false;
 
   public:
     SimulatedTuner(DeviceId, std::string, uint64_t);
     Snapshot snapshot(Millis now) const override;
     Reply command(const Command &, Millis) override;
-    void tick(Millis) override {}
+    void tick(Millis) override;
     void shutdown(Millis) override {}
 };
 } // namespace usc

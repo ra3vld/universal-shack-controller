@@ -47,7 +47,9 @@ class Screen {
     lv_obj_t *addresses_ = nullptr, *memory_ = nullptr, *errors_ = nullptr,
              *settings_ = nullptr, *previousPage_ = nullptr, *nextPage_ = nullptr;
     forkrot::PanelUi panel_;
+    lv_point_precise_t meterNeedles_[2][2]{};
     struct State {
+        forkrot::panel::Presentation presentation;
         forkrot::panel::TouchLayout geometry;
         forkrot::panel::TouchGesture gesture;
         bool elevation = false, speed = false;
@@ -72,9 +74,10 @@ class Screen {
     Widget boundWidget(const Widget &) const;
     void nextRotator(const Widget &, Millis);
     Reply command(const Widget &, Op, Millis, double a = 0, double b = 0, int index = 0,
-                  int input = 0, uint32_t gesture = 0);
+                  int input = 0, uint32_t gesture = 0, bool absoluteSpeed = false);
     void renderWidget(const Widget &, const Snapshot &);
     void renderFooter(Millis);
+    bool syncLayout(Millis);
 
   public:
     Screen(Application &, unsigned width = 800, unsigned height = 480);

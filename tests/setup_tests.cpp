@@ -404,6 +404,13 @@ struct Ui {
         render();
     }
     void click(const char *text) {
+        // The follow-up prompt now offers Add / No, while older flow steps retain Continue.
+        if (view().currentPage() == SetupView::Page::Added) {
+            if (std::string_view(text) == "Продолжить") text = "Нет";
+            if (std::string_view(text) == "Continue") text = "No";
+            if (std::string_view(text) == "Добавить ещё") text = "Добавить";
+            if (std::string_view(text) == "Add another") text = "Add";
+        }
         auto *o = find(view().root(), [&](auto *v) {
             return lv_obj_check_type(v, &lv_label_class) &&
                    std::string_view(lv_label_get_text(v)) == text;
@@ -1396,6 +1403,30 @@ void languagePersistence() {
     assert(!app.saveLanguage("ru", app.config().revision, error));
     assert(error == "config_conflict");
 }
+void nativeEditors() {
+    Ui ui;
+    ui.click("Пропустить");ui.click("Поворотка");ui.click("Имитация");ui.click("Подключение");ui.click("Добавить");
+    assert(ui.view().currentPage()==SetupView::Page::Added);
+    auto *add=caption(ui,"Добавить");
+    assert(lv_color_to_u32(lv_obj_get_style_bg_color(lv_obj_get_parent(add),LV_PART_MAIN))==lv_color_to_u32(lv_color_hex(0x60debd)));
+    ui.click("Нет");ui.click("Завершить");
+    ui.view().openMenu();ui.render();ui.click("Настроить устройство");ui.click("SIM [rotor1]");ui.click("Устройство");ui.click("Имя: SIM");
+    auto *area=find(ui.view().root(),[](auto *o){return lv_obj_check_type(o,&lv_textarea_class);});assert(area);
+    lv_textarea_set_text(area,"Renamed");lv_obj_send_event(area,LV_EVENT_VALUE_CHANGED,nullptr);
+    ui.click("Готово");ui.click("Сохранить");
+    assert(std::string_view(ui.app.config().devices[0]["label"]|"")=="Renamed");
+    const auto before=ui.app.config().layout;
+    ui.view().openMenu();ui.render();ui.click("Раскладка экрана");ui.click("Добавить виджет");ui.click("Renamed [rotor1]");
+    ui.click("Value / 1x1");ui.click("el");ui.click("Сохранить");
+    assert(ui.app.config().layout.pages[0].widgets.size()==before.pages[0].widgets.size()+1);
+    assert(ui.app.config().layout.pages[0].widgets.back().parameter=="el");
+    auto saved=encodeConfig(ui.app.config());
+    ui.view().openMenu();ui.render();ui.click("Раскладка экрана");ui.click("Добавить страницу");ui.click("Отмена");
+    assert(encodeConfig(ui.app.config())==saved && !ui.app.setupEditing());
+    ui.view().faults("axis_stall · network_timeout");ui.view().openFaults();ui.render();
+    assert(find(ui.view().root(),[](auto *o){return lv_obj_check_type(o,&lv_label_class)&&std::string_view(lv_label_get_text(o)).find("axis_stall")!=std::string_view::npos;}));
+    ui.click("Закрыть");assert(ui.view().currentPage()==SetupView::Page::Hidden);
+}
 int main(int argc, char **argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--second-switch") {
         secondSwitchUi();
@@ -1403,6 +1434,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     secondSwitchUi();
+    nativeEditors();
     languageSettings();
     languagePersistence();
     emptyWorkspaceNavigation();

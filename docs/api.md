@@ -11,6 +11,12 @@ HTTP JSON uses `/api/v1`. Every POST requires `X-USC-Request: 1`. When configure
 | GET `/state` | Controller time `now`, boot, revision, trial, restartRequired, devices |
 | GET `/wifi` | Station status: connected, connecting, scanning, trial, SSID, IP and error; no passwords |
 | GET `/config` | Redacted versioned configuration |
+| GET `/settings-catalog` | Typed settings by device: paths, groups, EN/RU labels, types and bounds |
+| GET `/rotator/<id>/state` | Full local rotator settings, calibration/raw readings and experiment reports |
+| POST `/device-settings` | `{device,expectedRevision,changes:{"dot.path":value}}`; validate and persist settings |
+| POST `/display-settings` | `{expectedRevision,brightness}`; persist brightness 5–100 without reinstalling devices |
+| POST `/config/propose-device` | `{expectedRevision,options,pins?}`; validated wiring and candidate config, no apply |
+| POST `/remote` | `{device,expectedRevision?,path,method,form?}`; bounded configured-controller HTTP proxy |
 | GET `/catalog` | Widget types, dimensions, device kinds |
 | POST `/command` | Device command; result and request ID |
 | POST `/operation` | `{device,request}`; latest retained command result |
@@ -20,7 +26,7 @@ HTTP JSON uses `/api/v1`. Every POST requires `X-USC-Request: 1`. When configure
 | POST `/config/rollback` | `{}`; restore saved configuration |
 | GET `/screen` | 800×480 little-endian RGB565 framebuffer |
 | GET `/frame` | Latest lossless USF1 frame; `?base=<sequence>` enables keyframes/deltas |
-| GET `/frame/stream` | Board: continuous USF1 packets with uint32 little-endian lengths |
+| GET `/frame/stream` | Board and desktop: continuous USF1 packets with uint32 little-endian lengths |
 | GET `/performance` | Board: frame count, controller time, render/presentation/encoding timings and frame size |
 | POST `/touch` | `{x,y,down,healthy:true}`; web touch source |
 | POST `/page` | `{index}`; selected display page |
@@ -28,7 +34,7 @@ HTTP JSON uses `/api/v1`. Every POST requires `X-USC-Request: 1`. When configure
 | POST `/ota` | Board only; raw application BIN, no multipart envelope |
 | POST `/rotator/<id>/<suffix>` | `{epoch,form:{...}}`; native G5500 runtime API |
 
-The board performance response also reports `networkStackFree`, the minimum remaining network-task stack space in bytes.
+The board performance response also reports `networkStackFree`, `displayStackFree` and `controlStackFree` in bytes, plus `freeInternal`, `minimumInternal`, `largestInternal` and `freePsram`.
 
 `/frame` has a 20-byte header: ASCII `USF1`, uint16 width and height, uint32 sequence and controller sample time in milliseconds, uint8 codec, then three reserved zero bytes. Integers are little-endian. Codec 0 contains raw RGB565 pixels. Codec 1 uses uint16 tokens: the low 15 bits plus one give the pixel count; bit 15 set means repeat the following pixel, otherwise read that many literal pixels. Decoding must produce exactly width × height pixels. Frames are snapshots; keep at most one pending image request per viewer. The board sends images separately from command handling. The web viewer uses the continuous stream when available, otherwise requests up to 30 frames/s, and polls telemetry independently; the display task targets 30 frames/s.
 
@@ -46,11 +52,13 @@ Read `/state` immediately before a command. Copy its device `epoch` **as a strin
 
 `op`: `confirm`, `stop`, `target`, `jog`, `release`, `mode`, `preset`, `save_preset`, `speed`, `memory_tune`, `full_tune`, `bypass`, `antenna`, `route`, `disconnect`, `reset_fault`. Availability depends on the device. Angles are degrees; `speed.a` is 0…100 percent with `index` selecting the axis. Ports, presets and inputs are zero-based. For rotators the modes use the original enum; for tuners index 0=manual, 1=auto, 2=controlled.
 
-Manual jog/release additionally require `gesture`, increasing nonzero `serial`, and a stable `owner`. Jog `a`/`b` are signed movement demand. Set `leaseMs` between 50 and 1000, and `expires` no later than that lease. Renew while holding and release the same gesture on UP. Do not reuse a gesture after a context change. STOP is a separate immediate action. Network peers get a source-bound owner; `auto` is reserved for internal routing.
+Manual jog/release additionally require `gesture`, increasing nonzero `serial`, and a stable `owner`. Jog `a`/`b` are signed movement demand; optional boolean `absoluteSpeed:true` maps a swipe across the full configured drive-speed range instead of scaling the working speed. Set `leaseMs` between 50 and 1000, and `expires` no later than that lease. Renew while holding and release the same gesture on UP. Do not reuse a gesture after a context change. STOP is a separate immediate action. Network peers get a source-bound owner; `auto` is reserved for internal routing.
 
 The exact same request is deduplicated; changing a retained request's arguments returns conflict. Normal requests are retained for 60 seconds, jog/release for 2 seconds. `accepted` means queued; it is not a physical completion acknowledgement. `/operation` follows local LDG/matrix progress and USC peer replies. If completion cannot be confirmed, it eventually becomes `unknown`. Legacy LDG transports explicitly report that they lack a correlated completion acknowledgement. G5500 successful target acceptance does not mean the antenna has reached its target; check position and busy state.
 
-A native G5500 settings/preset API call changes runtime state only. For persistence put settings into the device's `settings` object and confirm the configuration; apply on restart. Native settings pages and an automatic migration of old NVS records are not provided.
+Settings submitted through `/device-settings` or the local native `/rotator/<id>/settings` alias are validated and saved in the confirmed USC configuration. Mutations require the current revision; native calls also require the device epoch. `save_preset` accepts optional `label` and persists the slot. Applying local autotune/coast results persists the resulting settings; storage failure restores the previous values. Active setup editing blocks conflicting commands. Old donor NVS records are not imported.
+
+The remote proxy accepts only configured G5500/LDG HTTP peers and allowed `/api/` paths; it does not follow redirects. Remote drive settings remain on that controller. `/legacy` accepts `{device,input,expires}` with a bounded original logger command and returns its parser reply; enabled LAN listeners use the same guarded route.
 
 ## USC packets
 

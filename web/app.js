@@ -1,3 +1,4 @@
+import {createStationUi} from '/controls.js';
 const $=id=>document.getElementById(id);
 // getRandomValues also works on LAN HTTP. / Работает и по HTTP в локальной сети.
 function newId(){
@@ -5,12 +6,12 @@ function newId(){
  bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;
  return Array.from(bytes,(b,i)=>([4,6,8,10].includes(i)?'-':'')+b.toString(16).padStart(2,'0')).join('');
 }
-const ru={reloadDevices:'Обновить с устройства',removeDevice:'Удалить',advancedDevices:'Расширенные настройки JSON',login:'Подключиться',restart:'Перезапустить контроллер',peerJson:'Удалённые устройства и TCI (JSON)',automationJson:'Правила маршрутизации по диапазонам (JSON)',operate:'Управление',layout:'Раскладка',devices:'Устройства и I/O',network:'Сеть',station:'Ваш шек',stationHint:'Состояние и управление устройствами',gestureHint:'Тяните заголовок или нижнюю полоску для прокрутки. Свайп по углу управляет антенной. Владелец жеста сохраняется до отпускания.',workspace:'Рабочее пространство',workspaceHint:'Видимая сетка внутри большого прокручиваемого поля',apply:'Применить пробно',confirm:'Сохранить изменения',rollback:'Вернуть сохранённое',page:'Страница',addPage:'Добавить страницу',deletePage:'Удалить',pageName:'Название страницы',visibleCols:'Столбцов на экране',visibleRows:'Строк на экране',fieldCols:'Столбцов в поле',fieldRows:'Строк в поле',addWidget:'Добавить виджет',device:'Устройство',widget:'Виджет',selection:'Выбранный виджет',width:'Ширина',height:'Высота',scaling:'Масштабирование',fit:'Пропорционально',stretch:'Растянуть',adaptive:'Адаптивно / пропорционально',parameter:'Параметр или надпись кнопки',action:'Действие',index:'Порт / пресет (с 0)',deleteWidget:'Удалить виджет',configHint:'Удаляйте устройства и их привязки кнопкой в списке. Примените изменения и сохраните их.',addRotor:'Добавить симулятор поворотки',addTuner:'Добавить симулятор тюнера',deviceJson:'Устройства',hardwareJson:'Шины и каналы I/O',networkHint:'Изменения сети вступают в силу после перезагрузки. Сохраняйте проверенные параметры.',wifiPassword:'Пароль Wi-Fi',editorHint:'Изменения сохраняются только после подтверждения.'};
+const ru={ioEditor:"Шины и каналы оборудования",brightness:"Яркость экрана (%)",saveBrightness:"Сохранить яркость",addDeviceWeb:"Добавить устройство",editWebLayout:"Раскладка веб-виджетов",displayMirror:"Экран устройства",reloadDevices:'Обновить с устройства',removeDevice:'Удалить',advancedDevices:'Расширенные настройки JSON',login:'Подключиться',restart:'Перезапустить контроллер',peerJson:'Удалённые устройства и TCI (JSON)',automationJson:'Правила маршрутизации по диапазонам (JSON)',operate:'Управление',layout:'Раскладка дисплея',devices:'Устройства и I/O',network:'Сеть',station:'Ваш шек',stationHint:'Состояние и управление устройствами',gestureHint:'Тяните заголовок или нижнюю полоску для прокрутки. Свайп по углу управляет антенной. Владелец жеста сохраняется до отпускания.',workspace:'Рабочее пространство',workspaceHint:'Видимая сетка внутри большого прокручиваемого поля',apply:'Применить пробно',confirm:'Сохранить изменения',rollback:'Вернуть сохранённое',page:'Страница',addPage:'Добавить страницу',deletePage:'Удалить',pageName:'Название страницы',visibleCols:'Столбцов на экране',visibleRows:'Строк на экране',fieldCols:'Столбцов в поле',fieldRows:'Строк в поле',addWidget:'Добавить виджет',device:'Устройство',widget:'Виджет',selection:'Выбранный виджет',width:'Ширина',height:'Высота',scaling:'Масштабирование',fit:'Пропорционально',stretch:'Растянуть',adaptive:'Адаптивно / пропорционально',parameter:'Параметр или надпись кнопки',action:'Действие',index:'Порт / пресет (с 0)',deleteWidget:'Удалить виджет',configHint:'Удаляйте устройства и их привязки кнопкой в списке. Примените изменения и сохраните их.',addRotor:'Добавить симулятор поворотки',addTuner:'Добавить симулятор тюнера',deviceJson:'Устройства',hardwareJson:'Шины и каналы I/O',networkHint:'Изменения сети вступают в силу после перезагрузки. Сохраняйте проверенные параметры.',wifiPassword:'Пароль Wi-Fi',editorHint:'Изменения сохраняются только после подтверждения.'};
 const en=new Map([...document.querySelectorAll('[data-i]')].map(e=>[e.dataset.i,e.textContent]));
 let lang=localStorage.getItem('usc-language')||'en';
 function translate(){document.documentElement.lang=lang;document.querySelectorAll('[data-i]').forEach(e=>e.textContent=lang==='ru'?(ru[e.dataset.i]||en.get(e.dataset.i)):en.get(e.dataset.i));$('language').value=lang;}
-$('language').onchange=()=>{lang=$('language').value;localStorage.setItem('usc-language',lang);translate();if(config)deviceList();};translate();
-let config,catalog=[],state={devices:[]},pageIndex=0,selected='',tab='operate',revision=0,dirty=false,busy=false;
+$('language').onchange=()=>{lang=$('language').value;localStorage.setItem('usc-language',lang);translate();if(config){deviceList();structuredNetwork();hardwareEditor();}};translate();
+let config,appliedConfig,stateReceivedAt=0,catalog=[],state={devices:[]},pageIndex=0,selected='',tab='operate',revision=0,dirty=false,busy=false;
 let token=sessionStorage.getItem('usc-token')||'';
 const actions=['stop','target','jog','release','mode','preset','save_preset','speed','memory_tune','full_tune','bypass','antenna','route','disconnect','reset_fault'];
 function message(s,error=false){$('notice').textContent=s;$('notice').classList.toggle('error',error);}
@@ -53,12 +54,12 @@ $('addWidget').onclick=()=>{
  const spec=catalog.find(c=>c.type===$('widgetType').value);if(!spec)return;
  const placement=defaultWidgetPlacement(page(),spec);
  if(!placement){message(lang==='ru'?'Недостаточно свободного места':'No free space',true);return;}
- const w={id:newId(),type:spec.type,device:$('widgetDevice').value,...placement,scale:'fit',parameter:'',action:'stop',index:0};
+ const w={id:newId(),type:spec.type,device:$('widgetDevice').value,...placement,scale:'fit',parameter:spec.type==='value'?(config.devices.find(d=>d.id===$('widgetDevice').value)?.kind==='rotator'?'az':'swr'):'',action:'stop',index:0};
  page().widgets.push(w);selected=w.id;changed();fields();
 };
-async function stage(){const result=await api('config/stage',{expectedRevision:revision,config});revision=result.revision;config.revision=revision;config.layout.revision=revision;dirty=false;message(lang==='ru'?'Пробная конфигурация применена. Подтвердите её в течение 3 минут.':'Trial applied. Confirm within 3 minutes.');}
+async function stage(){const result=await api('config/stage',{expectedRevision:revision,config});revision=result.revision;config.revision=revision;config.layout.revision=revision;dirty=false;appliedConfig=structuredClone(config);message(lang==='ru'?'Пробная конфигурация применена. Подтвердите её в течение 3 минут.':'Trial applied. Confirm within 3 minutes.');}
 $('stage').onclick=handle(stage);$('confirm').onclick=handle(async()=>{if(dirty)await stage();const live=await api('state');if(live.revision!==revision){const error=Error('config_conflict');error.status=409;throw error;}if(live.trial)await api('config/confirm',{revision});message(lang==='ru'?'Конфигурация сохранена':'Configuration saved');});$('rollback').onclick=handle(async()=>{await api('config/rollback',{});await load();message(lang==='ru'?'Сохранённая конфигурация восстановлена':'Saved configuration restored');});
-function jsonFields(){$('devicesJson').value=JSON.stringify(config.devices,null,2);$('hardwareJson').value=JSON.stringify(config.hardware,null,2);deviceList();}
+function jsonFields(){$('devicesJson').value=JSON.stringify(config.devices,null,2);$('hardwareJson').value=JSON.stringify(config.hardware,null,2);deviceList();hardwareEditor();}
 function deviceList(){
  const root=$('configDeviceList');root.replaceChildren();
  if(!config.devices.length){const empty=document.createElement('p');empty.textContent=lang==='ru'?'Нет устройств':'No devices';root.append(empty);}
@@ -79,7 +80,8 @@ function deviceList(){
     message(lang==='ru'?'Устройство удалено из проекта. Примените и сохраните изменения.':'Device removed from the draft. Apply and keep your changes.');
    }finally{remove.disabled=false;}
   });
-  row.append(title,remove);root.append(row);
+  const edit=document.createElement('button');edit.textContent=lang==='ru'?'Настроить':'Settings';edit.onclick=handle(()=>stationUi.settings(device.id));
+  row.append(title,edit,remove);root.append(row);
  }
 }
 $('confirmDevices').onclick=handle(async(...args)=>{if(dirty){config.devices=JSON.parse($('devicesJson').value);config.hardware=JSON.parse($('hardwareJson').value);}await $('confirm').onclick(...args);});
@@ -87,42 +89,19 @@ $('rollbackDevices').onclick=(...args)=>$('rollback').onclick(...args);
 $('restartDevices').onclick=(...args)=>$('restart').onclick(...args);
 $('reloadDevices').onclick=handle(async()=>{await load();message(lang==='ru'?'Проект обновлён с устройства':'Draft reloaded from the controller');});
 for(const section of ['layout','devices','network'])$(section).addEventListener('input',()=>changed());
-$('saveDevices').onclick=handle(async()=>{config.devices=JSON.parse($('devicesJson').value);config.hardware=JSON.parse($('hardwareJson').value);await stage();fields();});
+$('saveDevices').onclick=handle(async()=>{config.devices=JSON.parse($('devicesJson').value);config.hardware=JSON.parse($('hardwareJson').value);jsonFields();await stage();fields();});
 for(const [button,kind] of [['addRotor','rotator'],['addTuner','tuner']])$(button).onclick=()=>{config.devices=JSON.parse($('devicesJson').value);config.devices.push({id:kind+'-'+Date.now(),label:kind,kind,driver:'simulation'});jsonFields();changed();};
-$('saveNetwork').onclick=handle(async()=>{config.network={...config.network,...JSON.parse($('networkJson').value)};config.automation=JSON.parse($('automationJson').value);for(const k of ['wifiSsid','mqttUri','mqttUser','nodeId'])config.network[k]=$(k).value;for(const k of ['wifiPassword','mqttPassword'])if($(k).value)config.network[k]=$(k).value;token=$('apiToken').value;sessionStorage.setItem('usc-token',token);await stage();});
+$('saveNetwork').onclick=handle(async()=>{config.network={...config.network,...JSON.parse($('networkJson').value)};config.automation=JSON.parse($('automationJson').value);for(const i of document.querySelectorAll('[data-network-key]'))config.network[i.dataset.networkKey]=i.type==='checkbox'?i.checked:i.type==='number'?Number(i.value):i.value;for(const k of ['wifiSsid','mqttUri','mqttUser','nodeId'])config.network[k]=$(k).value;for(const k of ['wifiPassword','mqttPassword'])if($(k).value)config.network[k]=$(k).value;token=$('apiToken').value;sessionStorage.setItem('usc-token',token);await stage();});
+$('saveBrightness').onclick=handle(async()=>{await api('display-settings',{brightness:Number($('brightness').value),expectedRevision:revision});await load();});
 $('restart').onclick=handle(()=>api('restart',{}));
 function fmt(n){return typeof n==='number'&&Number.isFinite(n)?n.toFixed(1):'—';}
 async function command(id,op,args={}){const fresh=await api('state');const d=fresh.devices.find(d=>d.id===id);if(!d)throw Error('Device missing');const reply=await api('command',{device:id,request:newId(),owner:'web',epoch:d.epoch,expires:(fresh.now+1500)>>>0,op,...args});message(`${id}: ${reply.result}`);}
 // Keep controls mounted while telemetry changes, including during a press or edit.
 // Обновление телеметрии сохраняет кнопки и введённые пользователем значения.
-const cardCache=new Map();
-function cards(){
- const root=$('deviceCards'),ids=new Set(state.devices.map(d=>d.id));
- for(const [id,c] of cardCache)if(!ids.has(id)){c.card.remove();cardCache.delete(id);}
- for(const d of state.devices){
-  const signature=JSON.stringify([d.kind,d.capabilities,lang]);let c=cardCache.get(d.id);
-  if(c&&c.signature!==signature){c.card.remove();cardCache.delete(d.id);c=null;}
-  if(!c){
-   const card=document.createElement('article');card.className='card';
-   c={card,signature,buttons:[]};
-   for(const [key,tag,cls] of [['title','h2',''],['status','span','badge'],['reading','div','reading']]){c[key]=document.createElement(tag);c[key].className=cls;card.append(c[key]);}
-   const button=(text,op,args)=>{const b=document.createElement('button');b.textContent=text;b.onclick=handle(async()=>{await command(d.id,op,typeof args==='function'?args():args);if(op==='target')for(const input of [c.az,c.el])input.dataset.dirty='';});card.append(b);c.buttons.push(b);};
-   if(d.kind==='rotator'){
-    const inputs=document.createElement('div');inputs.className='pair';
-    for(const [key,label] of [['az','Azimuth'],['el','Elevation']]){const input=document.createElement('input');input.type='number';input.setAttribute('aria-label',label);input.oninput=()=>input.dataset.dirty='1';c[key]=input;inputs.append(input);}card.append(inputs);
-    button(lang==='ru'?'К цели':'Go to target','target',()=>({a:Number(c.az.value),b:Number(c.el.value)}));button('STOP','stop',{});
-   }
-   if(d.kind==='tuner'){button('Memory','memory_tune',{});button('Full','full_tune',{});button('Bypass','bypass',{});for(let i=0;i<d.capabilities.ports;i++)button('ANT '+(i+1),'antenna',{index:i});}
-   if(d.kind==='matrix')for(let i=0;i<d.capabilities.ports;i++)button('ANT '+(i+1),'route',{index:i,input:0});
-   root.append(card);cardCache.set(d.id,c);
-  }
-  c.title.textContent=d.label;c.status.textContent=[d.simulated?'SIM':'',d.connected?d.mode:'Offline',d.busy?'BUSY':'',d.fault].filter(Boolean).join(' · ');
-  c.reading.textContent=d.kind==='rotator'?`AZ ${fmt(d.az)}° / EL ${fmt(d.el)}°`:d.kind==='tuner'?`SWR ${fmt(d.swr)} · ${fmt(d.forward)} W`:d.routes.map(r=>r<0?'—':r+1).join(' / ');
-  for(const b of c.buttons)b.disabled=!d.connected;
-  if(c.az)for(const [input,value] of [[c.az,d.targetAz??d.az??0],[c.el,d.targetEl??d.el??0]])if(!input.dataset.dirty&&document.activeElement!==input)input.value=value;
- }
-}
+const stationUi=createStationUi({api,command,getConfig:()=>appliedConfig,getState:()=>state,getStateAge:()=>performance.now()-stateReceivedAt,reload:()=>load({automatic:true}),notice:message,language:()=>lang});
+function cards(){stationUi.render(state,appliedConfig);}
 for(const b of document.querySelectorAll('nav button'))b.onclick=()=>{tab=b.dataset.tab;for(const e of document.querySelectorAll('.tab'))e.hidden=e.id!==tab;document.querySelectorAll('nav button').forEach(e=>e.classList.toggle('active',e===b));if(tab==='devices'&&config&&!dirty)jsonFields();};
+$('displayMirror').ontoggle=()=>{if(!$('displayMirror').open)frameAbort?.abort();};
 $('screenPage').onchange=handle(()=>api('page',{index:Number($('screenPage').value)}));
 const screen=$('screen'),ctx=screen.getContext('2d'),image=ctx.createImageData(800,480);let touching=false,lastPoint={x:0,y:0},touchPending=false;
 async function touch(down){if(touchPending)return;touchPending=true;const started=performance.now();try{await api('touch',{...lastPoint,down});uscPerformance.touchRequests++;uscPerformance.lastTouchMs=performance.now()-started;uscPerformance.maxTouchMs=Math.max(uscPerformance.maxTouchMs,uscPerformance.lastTouchMs);}finally{touchPending=false;}}
@@ -177,7 +156,7 @@ let streamAvailable=true,frameAbort=null;
 document.addEventListener('visibilitychange',()=>{if(document.hidden)frameAbort?.abort();});
 async function frame(){
  const started=performance.now();let retry=0;
- try{if(tab==='operate'&&!document.hidden){
+ try{if(tab==='operate'&&!document.hidden&&$('displayMirror').open){
   const headers={Authorization:token?'Bearer '+token:''};
   if(streamAvailable){
    frameAbort=new AbortController();baseSequence=null;
@@ -185,7 +164,7 @@ async function frame(){
    if(r.status===404||r.status===405){streamAvailable=false;await r.body?.cancel();}
    else{if(!r.ok||!r.body)throw Error('Frame stream unavailable');
     const reader=r.body.getReader();
-    try{await readFrameStream(reader,bytes=>{if(tab!=='operate'||document.hidden){frameAbort.abort();return;}receivedFrame(bytes,performance.now());});}
+    try{await readFrameStream(reader,bytes=>{if(tab!=='operate'||document.hidden||!$('displayMirror').open){frameAbort.abort();return;}receivedFrame(bytes,performance.now());});}
     finally{await reader.cancel().catch(()=>{});}
    }
   }else{
@@ -195,9 +174,58 @@ async function frame(){
  }}catch(e){baseSequence=null;retry=500;if(e.name!=='AbortError')uscPerformance.frameErrors++;}
  finally{frameAbort=null;setTimeout(frame,Math.max(document.hidden?500:0,retry,33-(performance.now()-started)));}
 }
-async function poll(){if(busy)return;busy=true;try{state=await api('state');if(config&&state.revision!==revision&&!dirty)await load({automatic:true});$('restartDevices').hidden=!state.restartRequired||state.trial;$('connection').textContent=state.restartRequired?(lang==='ru'?'Нужна перезагрузка':'Restart required'):state.trial?(lang==='ru'?'Пробный режим':'Trial'):(lang==='ru'?'Подключено':'Connected');if(tab==='operate')cards();}catch(e){$('connection').textContent=lang==='ru'?'Нет связи':'Offline';}finally{busy=false;}}
+async function poll(){if(busy)return;busy=true;try{state=await api('state');stateReceivedAt=performance.now();if(appliedConfig&&state.revision!==appliedConfig.revision)await load({automatic:true});$('restartDevices').hidden=!state.restartRequired||state.trial;$('connection').textContent=state.restartRequired?(lang==='ru'?'Нужна перезагрузка':'Restart required'):state.trial?(lang==='ru'?'Пробный режим':'Trial'):(lang==='ru'?'Подключено':'Connected');if(tab==='operate')cards();}catch(e){$('connection').textContent=lang==='ru'?'Нет связи':'Offline';}finally{busy=false;}}
 async function pollLoop(){const started=performance.now();await poll();setTimeout(pollLoop,Math.max(0,50-(performance.now()-started)));}
-async function load({automatic=false}={}){const [fresh,nextCatalog]=await Promise.all([api('config'),api('catalog')]);if(automatic&&dirty)return;config=fresh;catalog=nextCatalog;revision=config.revision;dirty=false;pageIndex=Math.min(pageIndex,config.layout.pages.length-1);fields();jsonFields();for(const k of ['wifiSsid','mqttUri','mqttUser','nodeId'])$(k).value=config.network[k]||'';$('apiToken').value=token;const {wifiSsid,wifiPassword,mqttUri,mqttUser,mqttPassword,nodeId,...extra}=config.network;$('networkJson').value=JSON.stringify(extra,null,2);$('automationJson').value=JSON.stringify(config.automation||[],null,2);}
+async function load({automatic=false}={}){const [fresh,nextCatalog]=await Promise.all([api('config'),api('catalog')]);appliedConfig=structuredClone(fresh);if(automatic&&dirty)return;config=fresh;$('brightness').value=config.setup?.brightness??100;catalog=nextCatalog;revision=config.revision;dirty=false;pageIndex=Math.min(pageIndex,config.layout.pages.length-1);fields();jsonFields();for(const k of ['wifiSsid','mqttUri','mqttUser','nodeId'])$(k).value=config.network[k]||'';$('apiToken').value=token;const {wifiSsid,wifiPassword,mqttUri,mqttUser,mqttPassword,nodeId,...extra}=config.network;$('networkJson').value=JSON.stringify(extra,null,2);$('automationJson').value=JSON.stringify(config.automation||[],null,2);structuredNetwork();}
 fill($('action'),actions.map(a=>[a,a]));handle(async()=>{try{await load();}finally{pollLoop();frame();}})();
 
 export {decodeFrame,readFrameStream};
+
+function structuredNetwork(){
+ const root=$('structuredNetwork');root.replaceChildren();
+ const fields=[['wifiDhcp','DHCP','DHCP','checkbox'],['wifiIp','IP address','Адрес IP','text'],['wifiNetmask','Netmask','Маска','text'],['wifiGateway','Gateway','Шлюз','text'],['wifiDns','DNS','DNS','text'],['tciUri','TCI WebSocket URI','Адрес TCI','text'],['tciReceiver','TCI receiver','Приёмник TCI','number'],['legacyDevice','Logger target','Поворотка для логгеров','select'],['n1mmPort','N1MM UDP port','Порт N1MM UDP','number'],['pstPort','PstRotator UDP port','Порт PstRotator UDP','number'],['gs232Port','GS-232 TCP port','Порт GS-232 TCP','number'],['rotctldPort','rotctld TCP port','Порт rotctld TCP','number']];
+ for(const [key,en,ru,type]of fields){const l=document.createElement('label');l.textContent=lang==='ru'?ru:en;const i=document.createElement(type==='select'?'select':'input');i.dataset.networkKey=key;if(type==='select'){i.append(option('','—'));for(const d of config.devices.filter(d=>d.kind==='rotator'))i.append(option(d.id,d.label));i.value=config.network[key]||'';}else{i.type=type;if(type==='checkbox')i.checked=config.network[key]??true;else i.value=config.network[key]??({n1mmPort:12040,pstPort:1234,gs232Port:4533,rotctldPort:4534,tciReceiver:0}[key]??'');}
+ l.append(i);root.append(l);i.onchange=()=>{config.network[key]=type==='checkbox'?i.checked:type==='number'?Number(i.value):i.value;changed();};}
+ const rules=$('structuredRules');rules.replaceChildren();const title=document.createElement('h2');title.textContent=lang==='ru'?'Правила диапазонов':'Band routing rules';rules.append(title);
+ const table=config.automation||[];
+ for(const [index,rule]of table.entries()){const row=document.createElement('div');row.className='web-layout-row';for(const key of ['device','input','antenna','fromHz','toHz']){const l=document.createElement('label');l.textContent=key;const i=document.createElement('input');i.type=key==='device'?'text':'number';i.value=rule[key];i.onchange=()=>{rule[key]=key==='device'?i.value:Number(i.value);$('automationJson').value=JSON.stringify(table,null,2);changed();};l.append(i);row.append(l);}const remove=document.createElement('button');remove.textContent='×';remove.onclick=()=>{table.splice(index,1);config.automation=table;$('automationJson').value=JSON.stringify(table,null,2);changed();structuredNetwork();};row.append(remove);rules.append(row);}
+ const add=document.createElement('button');add.textContent=lang==='ru'?'Добавить правило':'Add routing rule';add.onclick=()=>{const matrix=config.devices.find(d=>d.kind==='matrix');if(!matrix)return;table.push({device:matrix.id,input:0,antenna:0,fromHz:14000000,toHz:14350000});config.automation=table;$('automationJson').value=JSON.stringify(table,null,2);changed();structuredNetwork();};rules.append(add);
+}
+
+function hardwareEditor(){
+ const root=$('ioEditor');root.replaceChildren();const words=(en,ru)=>lang==='ru'?ru:en;
+ const touch=()=>{$('hardwareJson').value=JSON.stringify(config.hardware,null,2);changed();};
+ function field(parent,item,key,en,ru,type='text',options){
+  const label=document.createElement('label');label.textContent=words(en,ru);const i=document.createElement(options?'select':'input');
+  if(options){for(const optionValue of options)i.append(option(optionValue,optionValue));i.value=item[key]??options[0];}
+  else {i.type=type;i.value=Array.isArray(item[key])?item[key].join(', '):item[key]??'';}
+  i.setAttribute('aria-label',label.textContent);i.dataset.ioKey=key;
+  if(key==='id')i.readOnly=true;
+  i.onchange=()=>{try{
+   if(['pins','safe','outputs','pullups'].includes(key)){
+    const values=i.value.split(',').map(s=>s.trim()).filter(Boolean);
+    if(key==='pins'){if(values.some(v=>!/^\d+$/.test(v)))throw Error(words('Use GPIO numbers separated by commas','Введите номера GPIO через запятую'));item[key]=values.map(Number);}
+    else if(key==='safe'&&['ledc','pca9685'].includes(item.driver)){if(values.some(v=>!Number.isFinite(Number(v))))throw Error(words('Use numeric levels from 0 to 1','Введите числовые уровни от 0 до 1'));item[key]=values.map(Number);}
+    else {if(values.some(v=>!['0','1','true','false'].includes(v)))throw Error(words('Use 0 or 1 separated by commas','Введите 0 или 1 через запятую'));item[key]=values.map(v=>v==='1'||v==='true');}
+   }else item[key]=type==='number'?Number(i.value):i.value;
+   touch();if(key==='driver')hardwareEditor();
+  }catch(e){message(e.message,true);}};
+  label.append(i);parent.append(label);
+ }
+ for(const bus of config.hardware.buses||[]){const box=document.createElement('fieldset');const title=document.createElement('legend');title.textContent='I²C / '+bus.id;box.append(title);box.className='form-grid';
+  for(const [key,en,ru]of [['port','Port','Порт'],['sda','SDA GPIO','SDA GPIO'],['scl','SCL GPIO','SCL GPIO']])field(box,bus,key,en,ru,'number');root.append(box);
+ }
+ for(const io of config.hardware.io||[]){const box=document.createElement('fieldset'),title=document.createElement('legend');title.textContent=io.id;box.append(title);box.className='form-grid';
+  field(box,io,'driver','Driver','Драйвер','text',['gpio','adc','ledc','pcf8575','pca9685','74hc595','mt6701','as5600']);
+  const driver=io.driver;
+  if(['gpio','adc','ledc'].includes(driver))field(box,io,'pins','GPIOs in channel order','GPIO по порядку каналов');
+  if(['pcf8575','pca9685','mt6701','as5600'].includes(driver)){field(box,io,'bus','I²C bus','Шина I²C','text',(config.hardware.buses||[]).map(b=>b.id));field(box,io,'address','I²C address (decimal)','Адрес I²C (десятичный)','number');}
+  if(driver==='74hc595')for(const [key,en,ru]of [['data','DATA GPIO','DATA GPIO'],['clock','CLOCK GPIO','CLOCK GPIO'],['latch','LATCH GPIO','LATCH GPIO'],['oe','OE GPIO','OE GPIO'],['channels','Channels','Каналы']])field(box,io,key,en,ru,'number');
+  if(['ledc','pca9685'].includes(driver))field(box,io,'frequency','PWM frequency (Hz)','Частота PWM (Гц)','number');
+  if(['gpio','pcf8575'].includes(driver)){field(box,io,'outputs','Output mask (0/1)','Маска выходов (0/1)');field(box,io,'pullups','Pull-up mask (0/1)','Подтяжка входов (0/1)');}
+  if(!['adc','mt6701','as5600'].includes(driver))field(box,io,'safe','Idle levels in channel order','Уровни покоя по порядку каналов');
+  root.append(box);
+ }
+ const addBus=document.createElement('button');addBus.type='button';addBus.textContent=words('Add I²C bus','Добавить шину I²C');addBus.onclick=()=>{const buses=config.hardware.buses??=[];const port=[0,1].find(p=>!buses.some(b=>b.port===p));if(port===undefined){message(words('Both I²C ports are already assigned','Оба порта I²C уже назначены'),true);return;}buses.push({id:'i2c-'+Date.now(),port,sda:port===0?7:32,scl:port===0?8:33});touch();hardwareEditor();};root.append(addBus);
+ if(root.children.length===1){const p=document.createElement('p');p.textContent=words('Add a local device to assign its buses and channels.','Добавьте местное устройство, чтобы назначить его шины и каналы.');root.append(p);}
+}

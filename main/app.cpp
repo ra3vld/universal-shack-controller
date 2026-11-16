@@ -6,6 +6,7 @@
 #include "usc/frame.hpp"
 #include "web_assets.hpp"
 #include "usb_api.hpp"
+#include "remote_api.hpp"
 #include "mbedtls/sha256.h"
 #include "board_p4.h"
 #include "esp_http_server.h"
@@ -56,7 +57,7 @@ struct FrameJob {
 };
 struct Performance {
     std::atomic<uint32_t> frames{0}, renderUs{0}, renderMaxUs{0}, waitMaxUs{0},
-        presentUs{0}, encodeUs{0}, frameBytes{0}, imageWaitUs{0}, imageSendUs{0}, imageCompleteUs{0}, imageStage{0}, imageActive{0}, captureUs{0}, skippedSnapshots{0};
+        presentUs{0}, encodeUs{0}, frameBytes{0}, imageWaitUs{0}, imageSendUs{0}, imageCompleteUs{0}, imageStage{0}, imageActive{0}, captureUs{0}, skippedSnapshots{0},displayStackFree{0},controlStackFree{0};
 } performance;
 void maximum(std::atomic<uint32_t> &value, uint32_t sample) {
     auto previous = value.load();
@@ -281,6 +282,12 @@ std::string performanceStatus() {
         d["controlPriority"] = 8;
         d["imageWorkers"] = 2;
         d["networkStackFree"] = idf::networkStackFree();
+        d["displayStackFree"]=performance.displayStackFree.load();
+        d["controlStackFree"]=performance.controlStackFree.load();
+        d["freeInternal"]=heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+        d["minimumInternal"]=heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+        d["largestInternal"]=heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+        d["freePsram"]=heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
         d["imageActive"] = performance.imageActive.load();
         d["snapshotBuffers"] = 4;
         d["captureUs"] = performance.captureUs.load();
@@ -297,13 +304,13 @@ std::string performanceStatus() {
 esp_err_t handler(httpd_req_t *req) {
     std::string_view path(req->uri);
     path = path.substr(0, path.find('?'));
-    if (req->method == HTTP_GET && (path == "/" || path == "/style.css" || path == "/app.js")) {
+    if (req->method == HTTP_GET && (path == "/" || path == "/style.css" || path == "/app.js" || path == "/controls.js")) {
         const unsigned char *data = path == "/"            ? assets::index
                                     : path == "/style.css" ? assets::style
-                                                           : assets::app;
+                                                           : path == "/controls.js" ? assets::controls : assets::app;
         size_t size = path == "/"            ? sizeof assets::index
                       : path == "/style.css" ? sizeof assets::style
-                                             : sizeof assets::app;
+                                             : path == "/controls.js" ? sizeof assets::controls : sizeof assets::app;
         httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
         return send(req, 200, {reinterpret_cast<const char *>(data), size},
                     path == "/"            ? "text/html; charset=utf-8"
@@ -413,6 +420,12 @@ esp_err_t handler(httpd_req_t *req) {
         xSemaphoreGive(frameMutex);
         return sendFrame(req, {}, std::move(frame), false, 0, false, true);
     }
+    if (path == "/api/v1/remote" && req->method == HTTP_POST) {
+        Configuration active;
+        { Lock lock; if (updating) return send(req,423,"{}"); active = app->config(); }
+        const auto response = usc::idf::remoteRequest(active,body);
+        return send(req,response.status,response.body);
+    }
     HttpResponse result;
     {
         Lock lock;
@@ -507,6 +520,12 @@ usc::idf::UsbReply usbRequest(const UsbRequest &request, const usc::idf::UsbRead
         }
         return {200, "{\"result\":\"restarting\"}", {}, true};
     }
+    if (post && path == "/api/v1/remote") {
+        Configuration active;
+        { Lock lock; if (updating) return {423,"{}"}; active = app->config(); }
+        auto response = usc::idf::remoteRequest(active,request.body);
+        return {response.status,std::move(response.body)};
+    }
     Lock lock;
     if (updating && post) return {423, "{\"error\":\"updating\"}"};
     if (post && path == "/api/v1/restart") {
@@ -538,6 +557,12 @@ void controls(void *) {
                 auto now = nowMs();
                 idf::Packet packet;
                 for (unsigned n = 0; n < 8 && idf::networkReceive(packet); ++n) {
+                    if (packet.peer.starts_with("legacy:")) {
+                        const auto response=app->request("POST","/api/v1/legacy",packet.data,now);
+                        JsonDocument reply;deserializeJson(reply,response.body);
+                        idf::networkSend(packet.peer,reply["reply"]|"");
+                        continue;
+                    }
                     if (factory->ingest(packet.peer, packet.data, now))
                         continue;
                     JsonDocument d;
@@ -576,6 +601,7 @@ void controls(void *) {
                 }
                 factory->controlsEnabled(!app->setupEditing());
                 app->tick(now);
+                performance.controlStackFree=uxTaskGetStackHighWaterMark(nullptr);
                 if (app->restartRequested()) {
                     app->runtime().shutdown(now);
                     updating = true;
@@ -596,6 +622,7 @@ void display(void *) {
     bool firstFrame = true;
     Millis rendered = 0;
     Millis diagnosticsAt = 0;
+    unsigned brightness=0;
     int x = 0, y = 0;
     auto wake = xTaskGetTickCount();
     for (;;) {
@@ -616,6 +643,8 @@ void display(void *) {
             Lock lock;
             maximum(performance.waitMaxUs, esp_timer_get_time() - waiting);
             auto now = nowMs();
+            const unsigned requestedBrightness=app->config().setup["brightness"]|100u;
+            if(brightness!=requestedBrightness){board_p4_set_brightness((requestedBrightness*255+50)/100);brightness=requestedBrightness;}
             if (!updating)
                 screen->touch({read == ESP_OK, pressed, {double(x), double(y)}, now, 0});
             if (firstFrame || elapsed(now, rendered, 33)) {
@@ -636,6 +665,7 @@ void display(void *) {
                 }
                 auto started = esp_timer_get_time();
                 screen->render(now);
+                performance.displayStackFree=uxTaskGetStackHighWaterMark(nullptr);
                 auto duration = uint32_t(esp_timer_get_time() - started);
                 performance.renderUs = duration;
                 maximum(performance.renderMaxUs, duration);

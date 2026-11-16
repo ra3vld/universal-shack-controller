@@ -17,6 +17,9 @@ AxisBinding decodeAxis(JsonVariantConst d) {
         b.points.push_back({p["raw"] | NAN, p["angle"] | NAN});
     return b;
 }
+bool BoundRotatorIo::raw(unsigned axis,double &value) {
+    return axis<axes_.size() && io_.read(axes_[axis].feedback,value) && std::isfinite(value);
+}
 bool BoundRotatorIo::position(unsigned axis, double &degrees) {
     if (axis >= axes_.size())
         return false;

@@ -26,6 +26,8 @@ bool RemoteDevice::ingest(JsonVariantConst d, Millis remoteTime, Millis received
     state_.sequence = seq;
     state_.connected = d["connected"] | false;
     state_.busy = d["busy"] | false;
+    state_.txKnown=d["txKnown"]|false;state_.txActive=d["txActive"]|false;
+    state_.frequencyHz=d["frequencyHz"]|uint64_t(0);state_.band=d["band"]|"";
     state_.simulated = d["simulated"] | false;
     state_.ageMs = d["ageMs"] | UINT32_MAX;
     auto value = [&](const char *key) { return d[key].is<double>() ? d[key].as<double>() : NAN; };
@@ -91,6 +93,7 @@ Reply RemoteDevice::command(const Command &c, Millis now) {
     command["device"] = remoteId_;
     command["request"] = c.request;
     command["owner"] = c.owner;
+    command["label"] = c.label;
     command["epoch"] = std::to_string(state_.epoch);
     command["expires"] = remoteTime_ + uint32_t(now - received_) + uint32_t(c.expires - now);
     command["op"] = name(c.op);
@@ -101,6 +104,7 @@ Reply RemoteDevice::command(const Command &c, Millis now) {
     command["gesture"] = c.gesture;
     command["serial"] = c.serial;
     command["leaseMs"] = c.leaseMs;
+    command["absoluteSpeed"] = c.absoluteSpeed;
     std::string bytes;
     serializeJson(d, bytes);
     r.result = send_(peer_, bytes) ? Result::Accepted : Result::Unavailable;
@@ -220,6 +224,10 @@ bool LegacyLdg::ingest(JsonVariantConst d, Millis now) {
     if (std::string_view(d["source"] | "") != "local")
         return false;
     auto tuner = ldg::readWebState(d);
+    state_.band=ldg::bandName(ldg::lastKnownBand(tuner));
+    state_.frequencyHz=tuner.radio.frequencyValid?tuner.radio.txFrequencyHz:0;
+    state_.txKnown=tuner.radio.connection==ldg::RadioConnection::Ready && tuner.radio.rxKnown && tuner.radio.tuneKnown && tuner.radio.ageMs<=ldg::RadioState::LivenessMs;
+    state_.txActive=tuner.radio.transmitting || tuner.radio.tuning;
     state_.forward = tuner.meter.forward_power_watts;
     state_.reflected = tuner.meter.reflected_power_watts;
     state_.swr = tuner.meter.swr;

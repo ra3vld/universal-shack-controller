@@ -65,6 +65,8 @@ struct Command {
     uint16_t leaseMs = 150;
     std::string owner;
     uint32_t serial = 0;
+    std::string label;
+    bool absoluteSpeed = false;
     bool operator==(const Command &) const = default;
 };
 struct Reply {
@@ -89,6 +91,9 @@ struct Snapshot {
     Millis sampledAt = 0, ageMs = UINT32_MAX;
     bool connected = false, busy = false, simulated = false;
     bool pendingAz = false, pendingEl = false;
+    bool txKnown = false, txActive = false;
+    uint64_t frequencyHz = 0;
+    std::string band;
     Evidence evidence = Evidence::Unknown;
     double az = NAN, el = NAN, targetAz = NAN, targetEl = NAN, speedAz = NAN, speedEl = NAN;
     double minimumAz = 0, maximumAz = 450, minimumEl = 0, maximumEl = 180;
@@ -104,6 +109,7 @@ class Device {
     virtual Rotator *localRotator() {
         return nullptr;
     }
+    virtual Rotator *protocolRotator() { return localRotator(); }
     virtual Snapshot snapshot(Millis now) const = 0;
     virtual Reply command(const Command &, Millis) = 0;
     virtual Result progress(const Command &, Millis) const {

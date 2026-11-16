@@ -4,7 +4,7 @@
 
 Configuration version 1 contains `revision`, `layout`, `hardware`, `devices`, `network` and `automation`. Start with [simulation](../examples/simulation.json), [remote devices](../examples/remote.json) or [PCF8575 matrix and UART LDG](../examples/pcf-matrix.json). Example addresses and pins must be changed to match your station. They are not a wiring diagram for an assembled controller.
 
-The browser provides JSON fields for device bindings, I/O, peers/TCI and band rules. Read the current configuration before editing and retain its revision. Widget and device IDs are stable identifiers; labels can change independently.
+The browser provides a device wizard, grouped settings, typed I/O and network fields, band-rule rows and advanced JSON. Read the current configuration before editing and retain its revision. Widget and device IDs are stable identifiers; labels can change independently.
 
 ## Layout
 
@@ -21,7 +21,7 @@ Each page has `viewportCols`, `viewportRows`, `cols`, `rows` and `widgets`. View
 
 On the 800×480 display, the bottom status line uses 24 pixels. The default 5×3 viewport therefore has 160×152-pixel cells: default-sized widgets render pixel for pixel, without scaling. Resizing a widget or changing the viewport grid applies the selected scale mode.
 
-Values: `az`, `el`, `forward`, `reflected`, `swr`. Buttons are most useful for `stop`, `preset`, `memory_tune`, `full_tune`, `bypass`, `antenna`, `disconnect`, `reset_fault`. A compact matrix uses `index` to select its input. Matrix arrow buttons page through all inputs/antennas; the highlight shows the confirmed route.
+Values include `az`, `el`, `speedAz`, `speedEl`, `forward`, `reflected`, `swr`, `voltage`, `antenna` and `mode`. Buttons are most useful for `stop`, `preset`, `memory_tune`, `full_tune`, `bypass`, `antenna`, `disconnect`, `reset_fault`. A compact matrix uses `index` to select its input. Matrix arrow buttons page through all inputs/antennas; the highlight shows the confirmed route.
 
 ## Channels and wiring
 
@@ -30,6 +30,8 @@ Bindings use `{"device":"outputs","channel":0,"inverted":false}`. Inversion appl
 | Driver | Configuration | Behavior |
 |---|---|---|
 | `gpio` | `pins`, boolean `outputs`, boolean `safe` arrays | Direct digital inputs/outputs |
+| `mt6701`, `as5600` | `bus`, `address` (default 6 or 54) | I²C magnetic angle input, one normalized channel; invalid magnet/status is unavailable |
+| `ledc` | `pins`, `frequency`, numeric `safe` | Native PWM outputs, levels 0…1 |
 | `adc` | `pins` | ADC1/ADC2; normalized raw readings 0…1 |
 | `74hc595` | `channels`, `data`, `clock`, `latch`, `oe`, `safe` | 8–128 channels in multiples of eight; Q0 is the nearest chip's bit 0; OE active low |
 | `pcf8575` | `bus`, `address` 32…39, `channels:16`, `outputs`, `safe` | Inputs released high, two-byte writes; configured output pins are not physical feedback |
@@ -83,6 +85,8 @@ Network changes made in the browser require confirmation and restart. The runnin
 
 ## On-device setup and controls
 
-Optional top-level `setup` stores `completed` and `language` (`ru`/`en`). Existing configurations with devices are treated as already configured when this field is absent. Optional `controls` is an array of profiles: `id`, `target`, `buttons` and optional `joystick`. Each button has `channel` (a normal I/O binding), `action`, zero-based `index` and optional matrix `input`. Directions are `az-`, `az+`, `el-`, `el+`; other choices depend on the device.
+Optional top-level `setup` stores `completed`, `language` (`ru`/`en`), `brightness` (5–100) and independent `webWidgets`. Each web widget has `id`, `device`, `size` (`full`, `medium`, `small`), `type`, and optional `parameter`, `action`, `index`, `input`, `caption`. Without `webWidgets`, every device receives a full browser card; an explicit empty array hides all browser cards. Existing configurations with devices are treated as already configured when this field is absent. Optional `controls` is an array of profiles: `id`, `target`, `buttons` and optional `joystick`. Each button has `channel` (a normal I/O binding), `action`, zero-based `index` and optional matrix `input`. Directions are `az-`, `az+`, `el-`, `el+`; other choices depend on the device.
 
 A joystick has `x`/optional `y` analog bindings, `invertX`, `invertY`, `swap`, `deadzone` (default 0.15 of half travel), and `hysteresis` (0.02). Its center is fixed at half the ADC range; there is no calibration step. Inputs require a neutral state before starting and after context changes. See [on-device setup](onboarding.md).
+
+Optional `network.legacyDevice` selects one local/simulated rotator for logger commands. `n1mmPort`, `pstPort`, `gs232Port`, `rotctldPort` default to 12040/1234/4533/4534; set a port to 0 to disable it. These LAN listeners have no HTTP authentication; enable them only on a trusted station network and restart after changing them. They retain the target’s mode, setup lock and motion protections.

@@ -1,5 +1,7 @@
 #include "usc/devices.hpp"
 #include <algorithm>
+#include "motion_json.hpp"
+#include "mqtt_protocol.h"
 namespace usc {
 static Result mapped(forkrot::Result r) {
     switch (r) {
@@ -98,7 +100,7 @@ Reply Rotator::command(const Command &c, Millis now) {
             owner = (owner ^ uint8_t(ch)) * 1099511628211ull;
         result = core_.manualDrive(owner, epoch_, c.gesture, c.serial,
                                    core_.model == forkrot::Model::G5500 ? 3 : 1, float(c.a),
-                                   float(c.b), c.op == Op::Release, now, c.leaseMs);
+                                   float(c.b), c.op == Op::Release, now, c.leaseMs, c.absoluteSpeed);
         break;
     }
     case Op::Mode:
@@ -111,7 +113,8 @@ Reply Rotator::command(const Command &c, Millis now) {
         break;
     case Op::SavePreset:
         if (c.index >= 0 && c.index < 4)
-            result = core_.savePreset(c.index, c.owner, {float(c.a), float(c.b), true, true});
+            result = core_.savePreset(c.index, c.label.empty() ? "P"+std::to_string(c.index+1) : c.label,
+                                     {float(c.a), float(c.b), true, core_.model == forkrot::Model::G5500});
         break;
     case Op::Speed: {
         if (c.index >= 0 && c.index < 2 && c.a >= 0 && c.a <= 100)
@@ -129,7 +132,69 @@ Reply Rotator::command(const Command &c, Millis now) {
     return {c.request, id_, mapped(result), forkrot::Controller::resultName(result)};
 }
 forkrot::Response Rotator::api(std::string path, const forkrot::Form &form, Millis now) {
-    return forkrot::api(core_, protocol_, settings_, path, form, now);
+    if(path=="/api/motion/coast") {
+        const auto action=form.find("action");
+        auto result=forkrot::Result::Invalid;
+        if(action!=form.end()) {
+            if(action->second=="cancel"){core_.cancelCoast(now);result=forkrot::Result::Ok;}
+            else {
+                const auto axis=form.find("axis");
+                if(axis!=form.end() && (axis->second=="0" || axis->second=="1")) {
+                    const unsigned index=axis->second=="1";
+                    if(action->second=="apply")result=core_.applyCoast(index,now);
+                    else if(action->second=="start") {
+                        const auto direction=form.find("direction"),travel=form.find("travel");
+                        float degrees;
+                        if(direction!=form.end() && travel!=form.end() &&
+                           (direction->second=="0" || direction->second=="1") && forkrot::number(travel->second,degrees))
+                            result=core_.startCoast(index,direction->second=="1"?1:-1,degrees,now);
+                    }
+                }
+            }
+        }
+        return {result==forkrot::Result::Ok?200:400,"{\"result\":\""+std::string(forkrot::Controller::resultName(result))+"\"}"};
+    }
+    if (form.size()>128) return {400,"{\"error\":\"too_many_fields\"}"};
+    std::vector<forkrot::FormArgument> fields;
+    fields.reserve(form.size());
+    for (const auto &entry:form) fields.emplace_back(entry.first,entry.second);
+    return forkrot::apiView(core_,protocol_,settings_,path,{fields.data(),fields.size()},now);
+}
+std::string Rotator::details(Millis now) const {
+    std::vector<char> buffer(forkrot::STATUS_JSON_CAPACITY);
+    forkrot::JsonWriter writer(buffer.data(),buffer.size());
+    if (!forkrot::writeStateJson(writer,core_,protocol_,settings_,now)) return "{}";
+    JsonDocument out;
+    deserializeJson(out,buffer.data(),writer.size());
+    forkrot::JsonWriter tuneWriter(buffer.data(),buffer.size());
+    if(forkrot::writeAutoTune(tuneWriter,core_,true))deserializeJson(out["autotune"],buffer.data(),tuneWriter.size());
+    const auto &c=core_.coast;
+    out["coast"]["phase"]=unsigned(c.phase);out["coast"]["axis"]=c.axis;
+    out["coast"]["id"]=c.id;out["coast"]["reason"]=c.reason;
+    for(unsigned axis=0;axis<2;++axis) {
+        double raw;
+        if(io_ && io_->raw(axis,raw))out["raw"][axis]=raw;
+        for(unsigned direction=0;direction<2;++direction) {
+            out["coast"]["degrees"][axis][direction]=c.degrees[axis][direction];
+            out["coast"]["seconds"][axis][direction]=c.seconds[axis][direction];
+        }
+    }
+    auto settings=out["settings"].to<JsonObject>();
+    for (const char *key:{"model","speedEnabled","externalAzMode","n1mmManualFollow","pstManualFollow","gs232ManualFollow","rotctldManualFollow"})
+        settings[key].set(out[key]);
+    settings["controlHz"]=1000/core_.controlPeriodMs();
+    for (unsigned axis=0;axis<2;++axis) {
+        const std::string prefix=axis?"el":"az";
+        for (const char *key:{"SpeedPercent","StartSpeedPercent","ApproachSpeedPercent","AccelerationMs","DecelerationMs","SlowdownDegrees","CoastDegrees","DecelerationFactor"})
+            settings[prefix+key].set(out[prefix+key]);
+        const auto &m=core_.motionSettings[axis];
+        settings[prefix+"RegulatorMode"]=forkrot::regulatorName(m.mode);
+        settings[prefix+"MotionKickEnabled"]=m.kickEnabled;
+        settings[prefix+"MotionHoldEnabled"]=m.holdEnabled;
+        for(const auto &f:forkrot::motionRealFields)settings[prefix+"Motion"+f.name]=m.*f.member;
+        for(const auto &f:forkrot::motionIntFields)settings[prefix+"Motion"+f.name]=m.*f.member;
+    }
+    std::string bytes;serializeJson(out,bytes);return bytes;
 }
 void Rotator::tick(Millis now) {
     if (core_.remote) {
@@ -191,6 +256,10 @@ Snapshot LdgTuner::snapshot(Millis now) const {
     s.capabilities.memoryTune = s.capabilities.fullTune = s.capabilities.bypass =
         s.capabilities.autoMode = s.capabilities.controlledMode = s.capabilities.rf = true;
     s.capabilities.ports = 2;
+    s.band=ldg::bandName(ldg::lastKnownBand(state));
+    s.frequencyHz=state.radio.frequencyValid?state.radio.txFrequencyHz:0;
+    s.txKnown=state.radio.connection==ldg::RadioConnection::Ready && state.radio.rxKnown && state.radio.tuneKnown && state.radio.ageMs<=ldg::RadioState::LivenessMs;
+    s.txActive=state.radio.transmitting || state.radio.tuning;
     if (state.meterValid) {
         s.forward = state.meter.forward_power_watts;
         s.reflected = state.meter.reflected_power_watts;
@@ -302,6 +371,7 @@ SimulatedTuner::SimulatedTuner(DeviceId id, std::string label, uint64_t epoch) {
             true;
     state_.capabilities.ports = 2;
     state_.mode = "manual";
+    state_.band="20m";state_.frequencyHz=14074000;
     state_.antenna = 0;
     state_.forward = state_.reflected = 0;
 }
@@ -311,14 +381,16 @@ Snapshot SimulatedTuner::snapshot(Millis now) const {
     s.ageMs = 0;
     return s;
 }
-Reply SimulatedTuner::command(const Command &c, Millis) {
+Reply SimulatedTuner::command(const Command &c, Millis now) {
     auto result = Result::Success;
     switch (c.op) {
     case Op::Antenna:
         if (c.index < 0 || c.index > 1)
             result = Result::Invalid;
-        else
+        else {
             state_.antenna = c.index;
+            tuned_ = false;
+        }
         break;
     case Op::Mode:
         if (c.index < 0 || c.index > 2)
@@ -331,6 +403,10 @@ Reply SimulatedTuner::command(const Command &c, Millis) {
         break;
     case Op::TuneMemory:
     case Op::TuneFull:
+        tuneAt_ = now;
+        tuneDuration_ = c.op == Op::TuneFull ? 2800 : 1400;
+        state_.busy = true;
+        tuned_ = true;
         state_.swr = 1.1;
         break;
     default:
@@ -338,5 +414,19 @@ Reply SimulatedTuner::command(const Command &c, Millis) {
     }
     ++state_.sequence;
     return {c.request, state_.id, result, {}};
+}
+void SimulatedTuner::tick(Millis now) {
+    if (!elapsed(now, tickAt_, 80)) return;
+    tickAt_ = now;
+    if (state_.busy && elapsed(now, tuneAt_, tuneDuration_)) state_.busy = false;
+    const double phase = double(now % 18000) / 1000.;
+    state_.forward = state_.busy ? 12 + 4 * std::sin(phase * 9)
+                                : 25 + 20 * (1 + std::sin(phase)) + 6 * std::sin(phase * 2.7);
+    state_.swr = state_.busy ? 1.1 + 2.5 * (1 - double(now - tuneAt_) / tuneDuration_)
+                            : tuned_ && state_.mode != "bypass" ? 1.1 + .03 * std::sin(phase)
+                                                               : 1.8 + .45 * (1 + std::sin(phase / 2));
+    const auto reflection = (state_.swr - 1) / (state_.swr + 1);
+    state_.reflected = state_.forward * reflection * reflection;
+    ++state_.sequence;
 }
 } // namespace usc

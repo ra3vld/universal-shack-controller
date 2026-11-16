@@ -8,10 +8,11 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   const page=await browser.newPage({viewport:{width:1440,height:1080}}),errors=[],controls=[];
   page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(/\/api\/v1\/(command|operation)$/.test(r.url()))controls.push(r.url());});
   await page.goto(process.env.USC_PREVIEW_URL||'http://127.0.0.1:8080');
+  await page.locator('#displayMirror > summary').click();
   await page.waitForFunction(()=>window.uscPerformance?.uniqueFrames>=10);
   const before=await page.evaluate(()=>({at:performance.now(),...window.uscPerformance}));
   // A focused draft survives telemetry updates; the same button remains mounted.
-  const input=page.getByRole('spinbutton',{name:'Azimuth'}).first();
+  const input=page.getByRole('spinbutton',{name:'AZ',exact:true}).first();
   if(await input.count()){
    await input.fill('123.4');await input.evaluate(e=>e.dataset.qa='draft');
    await page.locator('#deviceCards button').first().evaluate(e=>e.dataset.qa='button');
@@ -22,6 +23,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   assert(fps>=Number(process.env.USC_MIN_FPS||20),`Web unique FPS ${fps.toFixed(2)}`);
   if(await input.count()){assert.equal(await input.inputValue(),'123.4');assert.equal(await input.getAttribute('data-qa'),'draft');assert.equal(await page.locator('#deviceCards button').first().getAttribute('data-qa'),'button');}
   // Refresh touch while frames and state requests are active, then release promptly.
+  await page.locator('#screen').scrollIntoViewIfNeeded();
   const box=await page.locator('#screen').boundingBox();
   const latencies=[];
   page.on('response',async r=>{if(r.url().endsWith('/api/v1/touch')){await r.finished();const t=r.request().timing();latencies.push(t.responseEnd);}});

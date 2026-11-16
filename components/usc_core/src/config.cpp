@@ -4,6 +4,10 @@
 #include <algorithm>
 #include <set>
 #include <charconv>
+#include <tuple>
+#include "antenna_settings.h"
+#include "tuning_settings.h"
+#include "usc/settings.hpp"
 namespace usc {
 static bool uintField(JsonVariantConst obj, const char *key, unsigned &out) {
     auto v = obj[key];
@@ -194,6 +198,9 @@ bool removeDevice(Configuration &c, std::string_view id, std::string &error) {
     if (!found) { error = "device_not_found"; return false; }
     for (auto &page : next.layout.pages)
         std::erase_if(page.widgets, [&](const auto &widget) { return widget.device == id; });
+    auto webWidgets=next.setup["webWidgets"].as<JsonArray>();
+    for(size_t i=webWidgets.size();i-- >0;)
+        if(id==(webWidgets[i]["device"]|""))webWidgets.remove(i);
     auto controls = next.controls.as<JsonArray>();
     for (size_t i = controls.size(); i-- > 0;)
         if (id == (controls[i]["target"] | "")) {
@@ -229,6 +236,8 @@ bool removeDevice(Configuration &c, std::string_view id, std::string &error) {
 std::string validateConfiguration(const Configuration &c) {
     if (c.version != 1)
         return "config_version";
+    if(!c.setup["brightness"].isNull() && (!c.setup["brightness"].is<unsigned>() ||
+        c.setup["brightness"].as<unsigned>()<5 || c.setup["brightness"].as<unsigned>()>100))return "brightness_range";
     if (!c.setup.isNull() && (!c.setup.is<JsonObjectConst>() ||
                               (!c.setup["completed"].isNull() && !c.setup["completed"].is<bool>())))
         return "setup_schema";
@@ -252,9 +261,40 @@ std::string validateConfiguration(const Configuration &c) {
         if (driver != "local" && driver != "simulation" && driver != "usc" &&
             driver != "g5500_hud" && driver != "ldg_http" && driver != "ldg_mqtt")
             return "device_driver";
+        if(auto e=validateDeviceSettings(d);!e.empty())return e;
+        if (type == "tuner") {
+            ldg::AntennaSettings antennas;ldg::TuningSettings tuning;
+            if (!d["antennaSettings"].isNull() && !ldg::parseAntennaSettings(d["antennaSettings"],antennas)) return "antenna_settings";
+            if (!d["tuningSettings"].isNull() && !ldg::parseTuningSettings(d["tuningSettings"],tuning)) return "tuning_settings";
+            if (!d["meterScale"].isNull() && (!d["meterScale"].is<double>() || d["meterScale"].as<double>() < 1 || d["meterScale"].as<double>() > 10000)) return "meter_scale";
+        }
         if (type == "matrix" && (driver == "local" || driver == "simulation"))
             if (auto e = validate(decodeMatrix(d["matrix"])); !e.empty())
                 return e;
+    }
+    if (!c.setup["webWidgets"].isNull()) {
+        if (!c.setup["webWidgets"].is<JsonArrayConst>() || c.setup["webWidgets"].size()>256) return "web_widgets";
+        std::set<std::string> widgetIds;
+        for (auto w:c.setup["webWidgets"].as<JsonArrayConst>()) {
+            const std::string id=w["id"]|"",device=w["device"]|"",type=w["type"]|"",size=w["size"]|"full";
+            if(id.empty() || !widgetIds.insert(id).second || !ids.contains(device) ||
+               (size!="full"&&size!="medium"&&size!="small") || !widgetSpec(type)) return "web_widget_identity";
+            if(type!="value"&&type!="status"&&type!="button")
+                for(auto d:c.devices.as<JsonArrayConst>())if(device==(d["id"]|"") && std::string_view(name(widgetSpec(type)->kind))!=(d["kind"]|""))return "web_widget_kind";
+            if(type=="button"){Op op;if(!parseOp(w["action"]|"",op))return "web_widget_action";}
+        }
+    }
+    if (!c.network["legacyDevice"].isNull() && std::string_view(c.network["legacyDevice"]|"")!="") {
+        bool found=false;
+        for(auto d:c.devices.as<JsonArrayConst>())if(std::string_view(c.network["legacyDevice"]|"")==std::string_view(d["id"]|""))
+            found=std::string_view(d["kind"]|"")=="rotator" && (std::string_view(d["driver"]|"")=="local"||std::string_view(d["driver"]|"")=="simulation"||std::string_view(d["driver"]|"")=="g5500_hud");
+        if(!found)return "legacy_device";
+        std::set<unsigned> udp{c.network["udpPort"]|4535u},tcp;
+        for(auto [key,port,isTcp]:{std::tuple{"n1mmPort",12040,false},{"pstPort",1234,false},{"gs232Port",4533,true},{"rotctldPort",4534,true}}) {
+            auto value=c.network[key];if(!value.isNull()&&!value.is<unsigned>())return "legacy_port";
+            const unsigned v=value|unsigned(port);if(!v)continue;
+            if(v>65535||v==80||v==5353||!(isTcp?tcp:udp).insert(v).second)return "legacy_port_conflict";
+        }
     }
     for (const auto &p : c.layout.pages)
         for (const auto &w : p.widgets) {
@@ -364,6 +404,10 @@ bool decodeCommand(JsonVariantConst d, Command &c, std::string &error) {
     c.input = d["input"] | 0;
     c.gesture = d["gesture"] | 0u;
     c.leaseMs = d["leaseMs"] | 150u;
+    if (!d["absoluteSpeed"].isNull() && !d["absoluteSpeed"].is<bool>()) {error="command_boolean";return false;}
+    c.absoluteSpeed = d["absoluteSpeed"] | false;
+    c.label = d["label"] | "";
+    if (c.label.size() > 48) { error="command_label"; return false; }
     if (!std::isfinite(c.a) || !std::isfinite(c.b) || c.leaseMs < 50 || c.leaseMs > 1000) {
         error = "command_value";
         return false;
@@ -381,6 +425,7 @@ void encodeSnapshot(JsonVariant d, const Snapshot &s) {
     d["ageMs"] = s.ageMs;
     d["connected"] = s.connected;
     d["busy"] = s.busy;
+    d["txKnown"]=s.txKnown;d["txActive"]=s.txActive;d["frequencyHz"]=s.frequencyHz;d["band"]=s.band;
     d["simulated"] = s.simulated;
     d["evidence"] = unsigned(s.evidence);
     for (auto [key, v] : {std::pair{"az", s.az},

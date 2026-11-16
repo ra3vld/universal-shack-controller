@@ -335,7 +335,8 @@ void SetupView::buildAddedPage() {
     label(root_, 35, 230, 730,
           tr("Виджет появится на основном экране.", "A widget will appear on the dashboard."), 22,
           muted);
-    footer(7, tr("Добавить ещё", "Add another"), 6, tr("Продолжить", "Continue"));
+    button(root_, 24, 421, 390, 48, tr("Добавить", "Add"), 7, true);
+    button(root_, 450, 421, 326, 48, tr("Нет", "No"), 6);
 }
 void SetupView::buildControlsPage() {
     title(tr("3 / Кнопки и джойстик", "3 / Buttons and joystick"));
@@ -465,8 +466,8 @@ void SetupView::buildRestartPage() {
 void SetupView::buildKeyboardPage() {
     title(secret_ ? tr("Пароль / ключ", "Password / key") : tr("Ввод значения", "Enter a value"));
     button(root_, 528, 12, 100, 46, tr("Готово", "Done"), 100, true);
-    textarea_ = formTextArea(root_, &panel_font_28, 24, 82, 752, numeric_ ? 5 : 128,
-                             editing_ ? *editing_ : "", numeric_ ? "0123456789" : nullptr,
+    textarea_ = formTextArea(root_, &panel_font_28, 24, 82, 752, numeric_ ? 20 : 128,
+                             editing_ ? *editing_ : "", numeric_ ? "-.0123456789" : nullptr,
                              secret_ && !showSecret_);
     lv_obj_add_event_cb(
         textarea_,

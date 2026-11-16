@@ -2,7 +2,9 @@
 #pragma once
 #include "usc/pixel_buffer.hpp"
 #include <span>
+#include <optional>
 #include "usc/setup.hpp"
+#include "usc/settings.hpp"
 #include "lvgl.h"
 namespace usc {
 class SetupView {
@@ -32,7 +34,9 @@ class SetupView {
         Placeholder,
         Keyboard,
         Restart,
-        Conflict
+        Conflict,
+        Faults, EditDevices, SettingsGroups, SettingsFields, SettingChoices,
+        LayoutList, WidgetEdit, WidgetAddDevice, WidgetAddType, WidgetSmallOptions, DisplayOptions
     };
 
   private:
@@ -56,6 +60,18 @@ class SetupView {
     std::string error_, port_ = "1883", address_ = "32", remotePort_ = "4534", key_, user_,
                         password_, inputTarget_, buttonIo_, removeTarget_;
     std::string *editing_ = nullptr;
+    std::string faults_, editTarget_, editGroup_, editValue_, editPath_;
+    SettingField editField_;
+    std::function<void()> pendingAction_;
+    std::optional<unsigned> requestedPage_;
+    unsigned editPage_ = 0, editWidget_ = 0;
+    unsigned editBrightness_=100;
+    uint32_t presentationRevision_=0;
+    void buildEditors();
+    void startEditor(bool layout);
+    JsonVariant editDevice();
+    JsonVariant editSetting(std::string_view);
+    void changeWidget(const std::function<void(Widget &)> &);
     bool numeric_ = false, secret_ = false;
     lv_display_t *display_ = nullptr;
     lv_indev_t *pointer_ = nullptr;
@@ -120,6 +136,9 @@ class SetupView {
     SetupView(Application &, MqttService &, DiscoveryService &, const BoardProfile &);
     ~SetupView();
     void openMenu();
+    void faults(std::string text) { faults_ = std::move(text); }
+    void openFaults() { app_.setupEditing(false); page(Page::Faults); }
+    std::optional<unsigned> takeRequestedPage() { auto result=requestedPage_;requestedPage_.reset();return result; }
     void start();
     void addDevice();
     void mainScreen();

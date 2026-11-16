@@ -15,7 +15,7 @@ The tool asserts DTR to mark the USB host ready, leaves RTS inactive and does no
 
 ## Available operations
 
-All device commands, command results, configuration staging/confirmation/rollback, device removal previews, widget catalog, page selection and native rotator runtime endpoints use the same application handlers and validation as the [HTTP API](api.md). Read the current epoch and controller time before a command. `accepted` means acceptance, not completed movement. `confirm` executes a rotator's pending external target; STOP remains a separate command.
+All device commands, command results, configuration staging/confirmation/rollback, device removal previews, widget/settings catalogs, persistent device settings, page selection and native rotator endpoints use the same application handlers and validation as the [HTTP API](api.md). Read the current epoch and controller time before a command. `accepted` means acceptance, not completed movement. `confirm` executes a rotator's pending external target; STOP remains a separate command.
 
 USB also supports `/api/v1/wifi`, `/api/v1/performance`, `/api/v1/touch`, `/api/v1/page`, `/api/v1/restart`, `/api/v1/frame`, `/api/v1/frame?base=N`, `/api/v1/screen` and `/api/v1/ota`. Native Wi-Fi/MQTT setup, discovery, GPIO assignment and button binding can be operated through the screen and touch endpoints. Network settings can also be changed in a complete configuration, staged, confirmed and applied by restart while USB remains connected.
 
