@@ -74,6 +74,7 @@ class Matrix final : public Device {
     }
     Result automatic(unsigned input, int antenna, uint64_t band, Millis now);
     Snapshot snapshot(Millis) const override;
+    bool readyForUpdate(Millis now) const override { return !snapshot(now).busy && safe(now); }
     Reply command(const Command &, Millis) override;
     Result progress(const Command &, Millis) const override;
     void tick(Millis) override;

@@ -52,14 +52,93 @@ void SetupView::changeWidget(const std::function<void(Widget &)> &change) {
     dirty_ = true;
 }
 void SetupView::buildEditors() {
+    if(page_>=Page::ButtonTarget){buildDigitalEditor();return;}
     if(page_==Page::DisplayOptions) {
         title(tr("Яркость экрана", "Display brightness"));auto *content=list();int y=20;
         label(content,12,y,720,std::to_string(editBrightness_)+"%",36);y+=60;
         for(int delta:{-10,10})choice(content,y,delta>0?"+10%":"-10%",false,[this,delta]{editBrightness_=std::clamp(int(editBrightness_)+delta,5,100);dirty_=true;});
+        binarySwitch(content,y,tr("Автоматическая яркость","Automatic brightness"),editDisplay_["automatic"]|false,
+                     tr("Нет","No"),tr("Да","Yes"),[this](bool value){editDisplay_["automatic"]=value;});
+        for(auto io:coordinator_.draft().hardware["io"].as<JsonArrayConst>())if(std::string_view(io["driver"]|"")=="adc")
+            for(unsigned ch=0;ch<io["pins"].size();++ch) {
+                const std::string id=io["id"]|"";
+                choice(content,y,"ADC GPIO "+std::to_string(io["pins"][ch].as<int>()),id==(editDisplay_["sensor"]["device"]|"")&&ch==(editDisplay_["sensor"]["channel"]|999u),
+                       [this,id,ch]{editDisplay_["sensor"]["device"]=id;editDisplay_["sensor"]["channel"]=ch;});
+            }
+        for(const int gpio:freePins(jc4880p4Profile(),coordinator_.draft(),PinRole::Analog))
+            choice(content,y,tr("Добавить ADC GPIO ","Add ADC GPIO ")+std::to_string(gpio),false,[this,gpio]{
+                auto banks=coordinator_.edit().hardware["io"].as<JsonArray>();
+                if(banks.isNull())banks=coordinator_.edit().hardware["io"].to<JsonArray>();
+                std::string id="backlight-adc";unsigned suffix=0;
+                auto exists=[&]{for(auto io:banks)if(id==(io["id"]|""))return true;return false;};
+                while(exists())id="backlight-adc-"+std::to_string(++suffix);
+                auto bank=banks.add<JsonObject>();bank["id"]=id;bank["driver"]="adc";bank["pins"].add(gpio);
+                editDisplay_["sensor"]["device"]=id;editDisplay_["sensor"]["channel"]=0;
+            });
+        for(auto [key,en,ru]:{std::tuple{"minimum","Minimum","Минимум"},std::tuple{"maximum","Maximum","Максимум"}})
+            for(int delta:{-5,5})choice(content,y,std::string(ru_?ru:en)+" "+std::to_string(editDisplay_[key]|15)+(delta>0?" +5%":" -5%"),false,
+                [this,key,delta]{editDisplay_[key]=std::clamp((editDisplay_[key]|15)+delta,5,100);});
+        for(auto [key,en,ru]:{std::tuple{"dark_adc","Capture darkness","Запомнить темноту"},std::tuple{"bright_adc","Capture light","Запомнить свет"}})
+            choice(content,y,std::string(ru_?ru:en)+" / "+std::to_string(editDisplay_[key]|0),false,[this,key]{
+                double raw;if(app_.sampleInput(decodeChannel(editDisplay_["sensor"]),raw)&&std::isfinite(raw))editDisplay_[key]=std::lround(raw*4095);
+                else error_="backlight_sensor";
+            });
         button(root_,24,421,255,48,tr("Отмена","Cancel"),132);
         button(root_,450,421,326,48,tr("Сохранить","Save"),0,true);
-        actions_.back()->choose=[this]{if(app_.saveBrightness(editBrightness_,presentationRevision_,error_))openMenu();else dirty_=true;};
+        actions_.back()->choose=[this]{
+            editDisplay_["manual"]=editBrightness_;
+            if(coordinator_.draft().hardware!=app_.config().hardware){
+                coordinator_.edit().setup["backlight"].set(editDisplay_);coordinator_.edit().setup["brightness"]=editBrightness_;
+                if(coordinator_.finish(now_,error_)){if(app_.restartRequested())page(Page::Restart);else openMenu();}else dirty_=true;
+            }else if(app_.saveDisplay(editDisplay_.as<JsonVariantConst>(),presentationRevision_,error_))openMenu();else dirty_=true;
+        };
         return;
+    }
+    if(page_==Page::InputProfiles) {
+        title(tr("Органы ввода","Physical controls"));auto *content=list();int y=12;unsigned index=0;
+        choice(content,y,tr("Добавить кнопку","Add button"),false,[this]{moveButton_=false;page(Page::ButtonTarget);});
+        choice(content,y,tr("Добавить PCF8575","Add PCF8575"),false,[this]{editIo_=addButtonExpander(coordinator_.edit(),error_);if(!editIo_.empty()){addressBack_=Page::InputProfiles;page(Page::ExpanderAddress);}});
+        for(auto io:coordinator_.draft().hardware["io"].as<JsonArrayConst>())if(std::string_view(io["driver"]|"")=="pcf8575") {
+            const std::string id=io["id"]|"";
+            choice(content,y,id+" / I2C "+std::to_string(io["address"]|32u),false,[this,id]{editIo_=id;addressBack_=Page::InputProfiles;page(Page::ExpanderAddress);});
+        }
+        for(auto profile:coordinator_.draft().controls.as<JsonArrayConst>()) {
+            const unsigned selected=index++;
+            for(unsigned b=0;b<profile["buttons"].size();++b) {
+                const auto key=profile["buttons"][b];const auto ch=decodeChannel(key["channel"]);
+                choice(content,y,std::string(profile["target"]|"")+" / "+std::string(key["action"]|"")+" / "+ch.device+":"+std::to_string(ch.channel),false,
+                       [this,selected,b]{editInput_=selected;editButton_=b;page(Page::ButtonEdit);});
+            }
+            if(!profile["encoder"].isNull() || !profile["joystick"].isNull())
+                choice(content,y,std::string(profile["id"]|"")+" / "+std::string(profile["target"]|""),false,[this,selected]{editInput_=selected;page(Page::InputCalibration);});
+        }
+        if(!index)label(content,12,20,720,tr("Добавьте энкодер или джойстик через мастер настройки.","Add an encoder or joystick using the setup wizard."),22);
+        footer(112,tr("Отмена","Cancel"),5,tr("Сохранить","Save"));return;
+    }
+    if(page_==Page::InputCalibration) {
+        auto profile=coordinator_.edit().controls[editInput_];title(std::string(profile["id"]|""));auto *content=list();int y=12;
+        auto joystick=profile["joystick"];
+        if(!joystick.isNull())for(const char *axis:{"x","y"})if(!joystick[axis].isNull()) {
+            for(auto [point,en,ru]:{std::tuple{"minimum","Minimum","Минимум"},std::tuple{"center","Center","Центр"},std::tuple{"maximum","Maximum","Максимум"}}) {
+                const double value=joystick["calibration"][axis][point]|(std::string_view(point)=="minimum"?0.:std::string_view(point)=="center"?.5:1.);
+                choice(content,y,std::string(axis)+" / "+(ru_?ru:en)+": "+std::to_string(value),false,[this,axis,point]{
+                    auto profile=coordinator_.edit().controls[editInput_];double raw;
+                    if(app_.sampleInput(decodeChannel(profile["joystick"][axis]),raw)&&std::isfinite(raw)) {
+                        auto calibration=profile["joystick"]["calibration"][axis];
+                        for(auto [key,value]:{std::pair{"minimum",0.},std::pair{"center",.5},std::pair{"maximum",1.}})if(calibration[key].isNull())calibration[key]=value;
+                        calibration[point]=raw;
+                    }else error_="control_input_unavailable";
+                });
+            }
+        }
+        auto encoder=profile["encoder"];
+        if(!encoder.isNull()) {
+            for(unsigned axis=0;axis<2;++axis)choice(content,y,axis?"EL":"AZ",axis==(encoder["axis"]|0u),[this,axis]{coordinator_.edit().controls[editInput_]["encoder"]["axis"]=axis;});
+            for(double step:{.1,.5,1.,5.,10.,20.,45.,90.})choice(content,y,tr("Шаг (градусы): ","Step (degrees): ")+std::to_string(step),step==(encoder["step"]|20.),[this,step]{coordinator_.edit().controls[editInput_]["encoder"]["step"]=step;});
+            binarySwitch(content,y,tr("Инверсия","Reverse"),encoder["inverted"]|false,tr("Нет","No"),tr("Да","Yes"),[this](bool v){coordinator_.edit().controls[editInput_]["encoder"]["inverted"]=v;});
+        }
+        button(root_,24,421,255,48,tr("Назад","Back"),0);actions_.back()->choose=[this]{page(Page::InputProfiles);};
+        button(root_,450,421,326,48,tr("Сохранить","Save"),5,true);return;
     }
     if (page_ == Page::Faults) {
         title(tr("Все ошибки", "All faults"));
@@ -113,6 +192,8 @@ void SetupView::buildEditors() {
                 fields.push_back({"remoteDevice","Remote device ID","ID удалённого устройства","text","","Connection / Подключение",0,128});
         }
         if (page_ == Page::SettingsGroups) {
+            if(std::string_view(device["kind"]|"")=="matrix" && std::string_view(device["driver"]|"")=="local")
+                choice(content,y,tr("PTT / запрет TX","PTT / TX inhibit"),false,[this]{page(Page::SignalBindings);});
             std::set<std::string> groups;
             for (const auto &f : fields) if (groups.insert(f.group).second)
                 choice(content, y, groupName(f.group), false, [this, group=f.group] { editGroup_ = group; page(Page::SettingsFields); });

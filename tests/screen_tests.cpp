@@ -430,7 +430,7 @@ static void squareTuner() {
     Viewport viewport; viewport.set(page, 800, 480);
     const auto transform = viewport.transform(page.widgets.front());
     auto pixel = [&](Point p) { p = transform.toScreen(p); return screen.pixels()[int(p.y) * 800 + int(p.x)]; };
-    assert(pixel({43, 114}) != pixel({43, 240})); // A half-full vertical scale fills from below.
+    assert(pixel({43, 150}) != pixel({43, 240})); // A half-full vertical scale fills from below.
     capture(screen, "tuner-square");
     const auto buttons = widgetButtons(page.widgets.front(), tuner->snapshot(now));
     assert(buttons.size() == 6);

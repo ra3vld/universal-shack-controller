@@ -79,17 +79,23 @@ void Viewport::set(const Page &p, double w, double h) {
     // The shared status rail owns the last 24 physical pixels.
     // Последние 24 пикселя отведены общей строке состояния.
     height_ = std::max(0., h - 24);
+    // One uniform grid scale keeps adjacent widgets touching at every zoom.
+    // Общий масштаб ячеек сохраняет стыки виджетов при уменьшении.
+    const double scale = std::min(width_ / (p.viewportCols * 160.),
+                                  height_ / (p.viewportRows * 152.));
+    cellWidth_ = 160 * scale;
+    cellHeight_ = 152 * scale;
     offset_ = {};
 }
 void Viewport::scroll(double dx, double dy) {
     offset_.x =
-        std::clamp(offset_.x + dx, 0., width_ * (double(page_->cols) / page_->viewportCols - 1));
+        std::clamp(offset_.x + dx, 0., std::max(0., page_->cols * cellWidth_ - width_));
     offset_.y =
-        std::clamp(offset_.y + dy, 0., height_ * (double(page_->rows) / page_->viewportRows - 1));
+        std::clamp(offset_.y + dy, 0., std::max(0., page_->rows * cellHeight_ - height_));
 }
 Transform Viewport::transform(const Widget &w) const {
     const auto &s = *widgetSpec(w.type);
-    double cw = width_ / page_->viewportCols, ch = height_ / page_->viewportRows;
+    const double cw = cellWidth_, ch = cellHeight_;
     Transform t;
     t.bounds = {w.col * cw - offset_.x, w.row * ch - offset_.y, w.cols * cw, w.rows * ch};
     t.sx = t.bounds.w / s.logicalWidth;

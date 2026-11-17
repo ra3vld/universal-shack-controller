@@ -18,6 +18,11 @@ std::vector<Snapshot> Runtime::snapshots(Millis now) const {
         out.push_back(d->snapshot(now));
     return out;
 }
+bool Runtime::readyForUpdate(Millis now) const {
+    for (const auto &device : devices_)
+        if (!device->readyForUpdate(now)) return false;
+    return true;
+}
 Reply Runtime::submit(const Command &c, Millis now) {
     Reply r{c.request, c.device, Result::Invalid, {}};
     if (c.request.empty() || c.request.size() > 64 || !std::isfinite(c.a) || !std::isfinite(c.b))

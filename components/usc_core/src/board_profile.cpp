@@ -77,10 +77,11 @@ std::map<int, std::string> assignedPins(const Configuration &c) {
                 add(d[k], d["label"] | "UART");
     for (auto d : c.network["peers"].as<JsonArrayConst>()) {
         auto t = std::string_view(d["transport"] | "");
-        if (t == "uart" || t == "rs485")
-            for (auto k : {"tx", "rx", "de"})
+        if (t == "uart" || t == "rs485" || t == "modbus")
+            for (auto k : {"tx", "rx", "de", "aux"})
                 add(d[k], d["id"] | "peer");
     }
+    if(std::string_view(c.network["bluetooth"]["mode"]|"disabled")!="disabled")for(auto key:{"tx","rx","state"})add(c.network["bluetooth"][key],"Bluetooth SPP");
     return used;
 }
 std::vector<int> freePins(const BoardProfile &p, const Configuration &c, PinRole role) {

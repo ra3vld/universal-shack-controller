@@ -1,6 +1,6 @@
 // Explicitly enabled serial protocols; existing installations default to legacy.
 #pragma once
-#include "hardware_config.hpp"
+#include "control.hpp"
 #include "uart_config.hpp"
 #include <algorithm>
 namespace forkrot {
@@ -20,12 +20,7 @@ struct ModbusConfig {
         (address>=first && address<unsigned(first)+count)) return "invalid_modbus";
     return nullptr;
   }
-  const char *wiring(const HardwareConfig &h,bool hudUart) const {
-    if(auto error=validate())return error;
-    if(pc && (!h.rs485() || h.pins.uartRx<0 || h.pins.uartTx<0 || (hudUart && !h.hudRs485())))return "modbus_pc_pins";
-    if(bus && (!h.hudRs485() || !hudUart))return "modbus_bus_pins";
-    return nullptr;
-  }
+
 };
 inline constexpr const char *SerialFieldNames[]={"pc","bus","address","node","first","count",
   "uart0Baud","uart0Parity","uart0StopBits","uart1Baud","uart1Parity","uart1StopBits"};

@@ -105,6 +105,7 @@ Reply RemoteDevice::command(const Command &c, Millis now) {
     command["serial"] = c.serial;
     command["leaseMs"] = c.leaseMs;
     command["absoluteSpeed"] = c.absoluteSpeed;
+    command["external"] = c.external;
     std::string bytes;
     serializeJson(d, bytes);
     r.result = send_(peer_, bytes) ? Result::Accepted : Result::Unavailable;
@@ -233,6 +234,9 @@ bool LegacyLdg::ingest(JsonVariantConst d, Millis now) {
     state_.swr = tuner.meter.swr;
     state_.mode = d["mode"].is<const char *>() ? d["mode"].as<std::string>()
                                                : ldg::modeName(ldg::operatingMode(tuner));
+    if(tuner.tuningManaged||std::string_view(d["mode"]|"")=="controlled")bypassExitMode_="controlled";
+    else if(std::string_view(d["tuning_mode"]|"")=="native"||(tuner.mode!=MODE_BYPASS&&std::string_view(d["mode"]|"")!="bypass"))bypassExitMode_="auto";
+    if(tuner.mode==MODE_BYPASS||std::string_view(d["tuner_mode"]|"")=="bypass")state_.mode="bypass";
     if (d["antenna"].is<const char *>()) {
         std::string_view a = d["antenna"] | "";
         state_.antenna = a == "A" ? 0 : a == "B" ? 1 : -1;
@@ -265,7 +269,7 @@ Reply LegacyLdg::command(const Command &c, Millis now) {
         operation = "full_tune";
         break;
     case Op::Bypass:
-        operation = "bypass";
+        operation = state_.mode=="bypass"?bypassExitMode_:"bypass";
         break;
     case Op::Antenna:
         if (c.index == 0 || c.index == 1)

@@ -618,6 +618,11 @@ void SetupView::action(int id) {
             dirty_ = true;
         break;
     case 82:
+        if (selectedWire_ < proposal_.wiring.size() && proposal_.wiring[selectedWire_].scope=="signal") {
+            const auto &w=proposal_.wiring[selectedWire_];JsonDocument locator;
+            locator["device"]=w.owner;locator["signal"]=w.field;locator["index"]=w.index;
+            openDigital(locator,Page::Pinout);break;
+        }
         if (selectedWire_ < proposal_.wiring.size() && proposal_.wiring[selectedWire_].editable)
             page(proposal_.wiring[selectedWire_].scope == "channel" ||
                          proposal_.wiring[selectedWire_].scope == "axisChannel" ||
@@ -630,7 +635,7 @@ void SetupView::action(int id) {
         break;
     case 94:
         proposal_ = proposeInputs(coordinator_.draft(), inputTarget_, buttons_, joystick_,
-                                  joystickButton_, board_, buttonIo_);
+                                  joystickButton_, board_, buttonIo_, encoder_);
         error_ = proposal_.error;
         if (!error_.empty()) {
             dirty_ = true;
@@ -660,11 +665,15 @@ void SetupView::action(int id) {
         page(keyboardBack_);
         editing_ = nullptr;
         break;
+    case 134: coordinator_.begin(now_);page(Page::InputProfiles);break;
     case 130: startEditor(false); break;
     case 131: startEditor(true); break;
     case 132: openMenu(); break;
     case 133:
+        coordinator_.begin(now_);
         editBrightness_=app_.config().setup["brightness"]|100u;presentationRevision_=app_.config().revision;
+        editDisplay_.clear();ldg::writeBrightnessJson(editDisplay_,displaySettings(app_.config()));
+        editDisplay_["sensor"].set(app_.config().setup["backlight"]["sensor"]);
         page(Page::DisplayOptions);break;
     case 110:
         coordinator_.begin(now_);
@@ -722,9 +731,15 @@ void SetupView::connector() {
         lv_obj_align(n, LV_ALIGN_CENTER, 0, 0);
         auto *l = label(root_, right ? 653 : 444, y + 1, right ? 140 : 140, pin.label, 18,
                         isSelected ? accent : muted);
+        if(!isSelected && (used.contains(pin.gpio) || (pin.gpio>=0 && !board_.available(pin.gpio)))) {
+            lv_obj_set_style_opa(o,LV_OPA_30,0);lv_obj_set_style_opa(l,LV_OPA_30,0);
+        }
         lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
         if (!right)
             lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_RIGHT, 0);
+        if(pin.gpio>=0 && used.contains(pin.gpio) && !isSelected) {
+            lv_obj_set_style_opa(o,LV_OPA_30,0);lv_obj_set_style_opa(l,LV_OPA_30,0);
+        }
         if (isSelected) {
             lv_obj_update_layout(l);
             auto *frame = box(root_, right ? 623 : 440, y - 2, 174,
@@ -793,6 +808,7 @@ void SetupView::build() {
         button(content, 12, 148, 350, 56, "Wi-Fi", 3);
         button(content, 378, 148, 350, 56, tr("Мастер настройки", "Setup wizard"), 1);
         button(content, 12, 216, 350, 56, tr("Яркость экрана", "Display brightness"), 133);
+        button(content,378,216,350,56,tr("Органы ввода","Physical controls"),134);
         footer(4, tr("Основной экран", "Dashboard"), 0, "");
         if (!error_.empty())
             label(root_, 28, 393, 744, errorText(error_, ru_), 18, 0xf3b16a);

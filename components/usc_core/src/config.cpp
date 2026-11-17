@@ -8,6 +8,8 @@
 #include "antenna_settings.h"
 #include "tuning_settings.h"
 #include "usc/settings.hpp"
+#include "usc/display.hpp"
+#include "usc/firmware.hpp"
 namespace usc {
 static bool uintField(JsonVariantConst obj, const char *key, unsigned &out) {
     auto v = obj[key];
@@ -162,7 +164,7 @@ void references(JsonVariantConst value, const char *key, std::set<std::string> &
 }
 bool referenced(const Configuration &c, const char *key, const std::string &id) {
     std::set<std::string> ids;
-    for (const auto *doc : {&c.devices, &c.controls, &c.hardware, &c.network, &c.automation})
+    for (const auto *doc : {&c.devices, &c.controls, &c.hardware, &c.network, &c.automation, &c.setup})
         references(doc->as<JsonVariantConst>(), key, ids);
     return ids.contains(id);
 }
@@ -196,6 +198,12 @@ bool removeDevice(Configuration &c, std::string_view id, std::string &error) {
             found = true;
         }
     if (!found) { error = "device_not_found"; return false; }
+    const bool reportTarget=id==std::string_view(next.network["reportDevice"]|(next.network["legacyDevice"]|""));
+    const bool bluetoothTarget=id==std::string_view(next.network["bluetooth"]["device"]|(next.network["legacyDevice"]|""));
+    if(id==(next.network["legacyDevice"]|""))next.network.remove("legacyDevice");
+    if(reportTarget){next.network.remove("reportDevice");next.network.remove("reportHost");}
+    if(bluetoothTarget)next.network["bluetooth"]["mode"]="disabled";
+
     for (auto &page : next.layout.pages)
         std::erase_if(page.widgets, [&](const auto &widget) { return widget.device == id; });
     auto webWidgets=next.setup["webWidgets"].as<JsonArray>();
@@ -221,7 +229,7 @@ bool removeDevice(Configuration &c, std::string_view id, std::string &error) {
     auto connections = next.network["peers"].as<JsonArray>();
     for (size_t i = connections.size(); i-- > 0;) {
         std::string peer = connections[i]["id"] | "";
-        if (peers.contains(peer) && !referenced(next, "peer", peer)) connections.remove(i);
+        if ((peers.contains(peer) && !referenced(next, "peer", peer)) || id==(connections[i]["device"]|"")) connections.remove(i);
     }
     auto busList = next.hardware["buses"].as<JsonArray>();
     for (size_t i = busList.size(); i-- > 0;) {
@@ -234,6 +242,20 @@ bool removeDevice(Configuration &c, std::string_view id, std::string &error) {
     return true;
 }
 std::string validateConfiguration(const Configuration &c) {
+    const auto fw=c.setup["firmware"];
+    if(!fw.isNull()) {
+        const std::string repository=fw["repository"]|"",asset=fw["asset"]|"universal_shack_controller-jc4880p4.bin";
+        if((!repository.empty()&&!validRepository(repository))||!validFirmwareAsset(asset))return "release_settings";
+    }
+    if(!c.network["haDiscovery"].isNull()&&!c.network["haDiscovery"].is<bool>())return "ha_discovery";
+    if(!std::string_view(c.network["reportHost"]|"").empty()) {
+        uint32_t address;if(!parseIpv4(c.network["reportHost"]|"",address)||!address||address==0xffffffff)return "report_host";
+        const unsigned port=c.network["reportPort"]|12040u,interval=c.network["reportIntervalMs"]|1000u;
+        if(!port||port>65535||interval<200||interval>60000)return "report_settings";
+        const std::string target=c.network["reportDevice"]|c.network["legacyDevice"]|"";
+        bool found=false;for(auto device:c.devices.as<JsonArrayConst>())if(target==(device["id"]|"")&&std::string_view(device["kind"]|"")=="rotator")found=true;
+        if(!found)return "report_device";
+    }
     if (c.version != 1)
         return "config_version";
     if(!c.setup["brightness"].isNull() && (!c.setup["brightness"].is<unsigned>() ||
@@ -242,6 +264,8 @@ std::string validateConfiguration(const Configuration &c) {
                               (!c.setup["completed"].isNull() && !c.setup["completed"].is<bool>())))
         return "setup_schema";
     if (auto error = validateInputs(c); !error.empty())
+        return error;
+    if (auto error = validateDisplay(c); !error.empty())
         return error;
     if (auto e = validate(c.layout); !e.empty())
         return e;
@@ -406,6 +430,8 @@ bool decodeCommand(JsonVariantConst d, Command &c, std::string &error) {
     c.leaseMs = d["leaseMs"] | 150u;
     if (!d["absoluteSpeed"].isNull() && !d["absoluteSpeed"].is<bool>()) {error="command_boolean";return false;}
     c.absoluteSpeed = d["absoluteSpeed"] | false;
+    if(!d["external"].isNull()&&!d["external"].is<bool>()){error="command_boolean";return false;}
+    c.external=d["external"]|false;
     c.label = d["label"] | "";
     if (c.label.size() > 48) { error="command_label"; return false; }
     if (!std::isfinite(c.a) || !std::isfinite(c.b) || c.leaseMs < 50 || c.leaseMs > 1000) {

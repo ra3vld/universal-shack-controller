@@ -416,7 +416,8 @@ struct Ui {
                    std::string_view(lv_label_get_text(v)) == text;
         });
         if (!o) {
-            std::cerr << "Missing: " << text << "\n";
+            std::cerr << "Missing: " << text << " / page " << int(view().currentPage()) << "\n";
+            capture("missing-control");
             assert(o);
         }
         lv_obj_scroll_to_view_recursive(lv_obj_get_parent(o), LV_ANIM_OFF);
@@ -971,6 +972,7 @@ void moreChecks() {
     pwmView.click("Подключение");
     pwmView.capture("24-pwm-pca9685");
     pwmView.click("AZ RPWM / rotor1_pwm / 0");
+    pwmView.capture("44-pca9685-pin6");caption(pwmView,"6 LED0");assert(lv_obj_get_height(caption(pwmView,"25 EXTCLK"))<=18);
     pwmView.click("Изменить назначение");
     pwmView.click("rotor1_pwm / 4");
     pwmView.click("Добавить");
@@ -1427,14 +1429,39 @@ void nativeEditors() {
     assert(find(ui.view().root(),[](auto *o){return lv_obj_check_type(o,&lv_label_class)&&std::string_view(lv_label_get_text(o)).find("axis_stall")!=std::string_view::npos;}));
     ui.click("Закрыть");assert(ui.view().currentPage()==SetupView::Page::Hidden);
 }
+void nativePeripheralEditors() {
+    auto config=demoConfiguration();config.setup["completed"]=true;
+    auto proposal=proposeInputs(config,"rotor",false,false,true,jc4880p4Profile(),"",true);assert(proposal.error.empty());
+    Ui ui(proposal.config);ui.view().openMenu();ui.render();ui.click("Органы ввода");
+    const std::string label=std::string(ui.app.config().controls[0]["id"]|"")+" / rotor";ui.click(label.c_str());
+    ui.capture("41-encoder-editor");ui.click("Шаг (градусы): 5.000000");ui.click("Сохранить");
+    assert(ui.app.config().controls[0]["encoder"]["step"]==5.);
+    ui.view().openMenu();ui.render();ui.click("Яркость экрана");ui.capture("42-brightness-editor");
+    const auto available=freePins(jc4880p4Profile(),ui.app.config(),PinRole::Analog);assert(!available.empty());
+    const auto banks=ui.app.config().hardware["io"].size();const std::string add="Добавить ADC GPIO "+std::to_string(available.front());ui.click(add.c_str());
+    setBinary(ui,"Автоматическая яркость",true);ui.capture("43-brightness-sensor");ui.click("Сохранить");
+    assert(ui.app.config().setup["backlight"]["automatic"]==true);assert(ui.app.config().hardware["io"].size()==banks+1);
+}
+void individualButtonsUi() {
+    auto c=demoConfiguration();c.setup["completed"]=true;std::string error;const auto chip=addButtonExpander(c,error);assert(!chip.empty());
+    Ui u(c);u.view().openMenu();u.render();u.click("Органы ввода");u.click((chip+" / I2C 32").c_str());u.click("I2C 33");u.capture("47-expander-address");u.click("Назад");u.click("Добавить кнопку");u.click((std::string(c.devices[0]["label"]|"")+" [rotor]").c_str());
+    assert(u.view().currentPage()==SetupView::Page::ButtonEdit);u.click("Действие: az+");u.capture("44-individual-button");
+    u.click(("Канал: "+chip+" / 0").c_str());u.capture("45-digital-picker");u.click((chip+" / CH 3").c_str());
+    u.click("Назад");u.click("Сохранить");valid(u.app.config());assert(u.app.config().controls[0]["buttons"][0]["action"]=="az+");assert(u.app.config().controls[0]["buttons"][0]["channel"]["channel"]==3);
+    DeviceOptions o;o.kind=Kind::Matrix;o.backend=SetupBackend::Pcf8575;o.antennas=2;o.ptt=true;o.inhibit=true;o.pttIo="relay";o.inhibitIo="relay";
+    o.label="Matrix test";o.address=33;auto p=proposeDevice(c,o,jc4880p4Profile());assert(p.error.empty());valid(p.config);Ui matrix(p.config);matrix.view().openMenu();matrix.render();matrix.click("Настроить устройство");matrix.click(("Matrix test ["+p.id+"]").c_str());matrix.click("PTT / запрет TX");matrix.capture("46-matrix-signals");
+}
 int main(int argc, char **argv) {
+    if(argc==2 && std::string_view(argv[1])=="--digital") {individualButtonsUi();std::cout<<"Individual button and matrix signal editors passed\n";return 0;}
     if (argc == 2 && std::string_view(argv[1]) == "--second-switch") {
         secondSwitchUi();
         std::cout << "Second antenna switch setup and persistence passed\n";
         return 0;
     }
     secondSwitchUi();
+    individualButtonsUi();
     nativeEditors();
+    nativePeripheralEditors();
     languageSettings();
     languagePersistence();
     emptyWorkspaceNavigation();

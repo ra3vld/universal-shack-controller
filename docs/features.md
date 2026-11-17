@@ -31,18 +31,18 @@ The table lists user-facing capabilities of G5500 Fork `77a9948` and LDGControl-
 | G21 | Presets | Four named target positions can be saved persistently and recalled. | Yes |
 | G22 | Held movement | Buttons and swipes renew a source-bound movement lease that expires after loss of input. | Yes |
 | G23 | Physical buttons | GPIO and PCF8575 buttons bind directly to a configured device and action. | Yes |
-| G24 | Analog joystick | An analog joystick supports inversion, axis swap, dead zone, hysteresis and neutral rearming. | Partial: E4 |
-| G25 | Rotary encoder | A physical quadrature encoder sets the target angle with configurable step and direction. | Not ported: E4 |
+| G24 | Analog joystick | An analog joystick supports inversion, axis swap, dead zone, hysteresis and neutral rearming. | Yes; endpoint/centre calibration |
+| G25 | Rotary encoder | A physical quadrature encoder sets the target angle with configurable step and direction. | Yes; alternative to joystick |
 | G26 | N1MM UDP | The N1MM UDP listener accepts original logger target packets. | Opt-in logger target |
 | G27 | PstRotator UDP | The PstRotator UDP listener uses the imported command parser. | Opt-in logger target |
 | G28 | GS-232 TCP | A GS-232 TCP session accepts original target, query and stop commands. | Opt-in logger target |
 | G29 | Hamlib rotctld | A rotctld-compatible TCP session supports direct compatible application control. | Opt-in logger target |
-| G30 | Logger reports | The donor sends periodic N1MM-style position reports to a separate configured host. | Not ported: E5 |
+| G30 | Logger reports | The donor sends periodic N1MM-style position reports to a separate configured host. | Yes; separate host/port/interval |
 | G31 | HUD catalogue | A panel keeps multiple rotator bindings and changes the selection of its full rotator widget. | Yes |
 | G32 | HUD transport | Existing G5500 controllers connect over UDP, UART, RS-485 or MQTT. | Client; server exception E3 |
-| G33 | Radio UART bridge | The donor supports transparent radio UART links with configurable polling and AUX/BUSY gating. | Partial: E3 |
-| G34 | Shared Modbus bus | The donor coordinates controllers and panels on a token-based Modbus RTU bus. | Not ported: E3 |
-| G35 | Bluetooth | Classic SPP or an external HC-05 supplies a wireless serial control channel. | Not ported: E1 |
+| G33 | Radio UART bridge | The donor supports transparent radio UART links with configurable polling and AUX/BUSY gating. | Yes; AUX/BUSY gate |
+| G34 | Shared Modbus bus | The donor coordinates controllers and panels on a token-based Modbus RTU bus. | HUD and local-controller roles |
+| G35 | Bluetooth | Classic SPP or an external HC-05 supplies a wireless serial control channel. | External HC-05 on P4 |
 | G36 | Ethernet | Donor board profiles use LAN8720 or W5500 alongside Wi-Fi and recovery access. | Not ported: E1 |
 | G37 | Camera | A camera-equipped donor board streams an antenna-monitoring image into its web interface. | Not ported: E1 |
 | G38 | Donor boards and screens | The donor supports its ESP32/S2/S3/C3 boards, graphical panels, touch chips and LCD1602. | Not P4 profiles: E1 |
@@ -50,7 +50,7 @@ The table lists user-facing capabilities of G5500 Fork `77a9948` and LDGControl-
 | U02 | Numeric and dial targets | Rotator targets can be entered numerically or selected on a circular dial. | Yes |
 | U03 | Keyboard control | The donor allows desktop arrow keys to hold rotator movement. | Yes; select a rotator card first |
 | U04 | Stationary smoothing | Stopped rotor indications use five seconds of settling followed by the donor’s two-second smoothing constant. | Yes; display only |
-| U05 | Display brightness | Screen brightness is saved from the panel or browser and applied without a reboot. | Yes |
+| U05 | Display brightness | Manual and calibrated automatic brightness settings are saved from the panel or browser. | Manual and ADC automatic brightness |
 | U06 | Alternative display layouts | The donor adapts its layouts and rotation to its supported panel geometries. | P4 landscape; E1 |
 | L01 | Tuner telemetry | LDG UART reports forward power, reflected power and SWR with validity and age. | Yes |
 | L02 | Bands | Band detection covers the original 160–6 metre band table. | Core/configuration |
@@ -77,16 +77,16 @@ The table lists user-facing capabilities of G5500 Fork `77a9948` and LDGControl-
 | S03 | Wi-Fi and fallback AP | Wi-Fi station mode, a fallback access point, network scan and DHCP/static IPv4 are configurable. | Yes |
 | S04 | mDNS | The controller advertises an optional local hostname and HTTP service. | Yes |
 | S05 | MQTT and TLS | Optional MQTT peers use configurable broker credentials and certificate-verified TLS. | Partial: E7 |
-| S06 | Home Assistant | The donors publish MQTT discovery entities for telemetry, commands and diagnostics. | Not ported: E7 |
+| S06 | Home Assistant | The donors publish MQTT discovery entities for telemetry, commands and diagnostics. | USC per-device discovery; E7 |
 | S07 | Logger Bridge | The donor LDG API provides the extended command context used by Logger Bridge. | Not compatible: E2 |
 | S08 | Persistent settings | Versioned settings use confirmed storage and rollback of unconfirmed trials. | Yes |
 | S09 | First-run setup | On-device setup discovers network devices and creates local devices, wiring and control bindings. | Yes |
 | S10 | NVS migration | Donor firmware imports its own prior NVS settings without destroying old records. | Not automatic: E8 |
 | S11 | Firmware file update | A local BIN upload writes the inactive application slot and activates it only after image validation. | Yes |
 | S12 | Update rollback | The bootloader can return from an unacknowledged new application image. | Yes |
-| S13 | Release and URL updates | The donors check releases or download an explicitly selected firmware URL. | Not ported: E8 |
+| S13 | Release and URL updates | The donors check releases or download an explicitly selected firmware URL. | Yes; release repository configurable |
 | S14 | Signed release manifests | LDG verifies a release manifest’s signature and image SHA-256 before activation. | Not ported: E8 |
-| S15 | ArduinoOTA | Supported donor builds accept the Arduino network update protocol. | Not ported: E8 |
+| S15 | ArduinoOTA | Supported donor builds accept the Arduino network update protocol. | Yes; temporary authenticated window |
 | S16 | USB installer and cloud linking | Donor installers provision their boards and optionally link them to their hosted service. | Not ported: E8 |
 | S17 | Runtime diagnostics | Memory, stacks, rendering, image identity, connection state and current device errors are readable. | Partial: E9 |
 | S18 | Persistent diagnostic history | The donor records reboot history, retained failures and detailed diagnostic logs. | Not ported: E9 |

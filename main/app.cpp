@@ -7,6 +7,8 @@
 #include "web_assets.hpp"
 #include "usb_api.hpp"
 #include "remote_api.hpp"
+#include "firmware.hpp"
+#include "bluetooth.hpp"
 #include "mbedtls/sha256.h"
 #include "board_p4.h"
 #include "esp_http_server.h"
@@ -74,6 +76,11 @@ struct Lock {
         xSemaphoreGive(mutex);
     }
 };
+bool beginUpdate() {
+    Lock lock;if(updating||app->setupEditing()||app->trial())return false;
+    if(!app->runtime().readyForUpdate(nowMs()))return false;
+    updating=true;screen->cancel(nowMs());app->runtime().shutdown(nowMs());return true;
+}
 std::string header(httpd_req_t *req, const char *name) {
     size_t n = httpd_req_get_hdr_value_len(req, name);
     if (n > 512)
@@ -304,13 +311,13 @@ std::string performanceStatus() {
 esp_err_t handler(httpd_req_t *req) {
     std::string_view path(req->uri);
     path = path.substr(0, path.find('?'));
-    if (req->method == HTTP_GET && (path == "/" || path == "/style.css" || path == "/app.js" || path == "/controls.js")) {
+    if (req->method == HTTP_GET && (path == "/" || path == "/style.css" || path == "/app.js" || path == "/controls.js" || path == "/peripherals.js")) {
         const unsigned char *data = path == "/"            ? assets::index
                                     : path == "/style.css" ? assets::style
-                                                           : path == "/controls.js" ? assets::controls : assets::app;
+                                                           : path == "/controls.js" ? assets::controls : path == "/peripherals.js" ? assets::peripherals : assets::app;
         size_t size = path == "/"            ? sizeof assets::index
                       : path == "/style.css" ? sizeof assets::style
-                                             : path == "/controls.js" ? sizeof assets::controls : sizeof assets::app;
+                                             : path == "/controls.js" ? sizeof assets::controls : path == "/peripherals.js" ? sizeof assets::peripherals : sizeof assets::app;
         httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
         return send(req, 200, {reinterpret_cast<const char *>(data), size},
                     path == "/"            ? "text/html; charset=utf-8"
@@ -341,14 +348,7 @@ esp_err_t handler(httpd_req_t *req) {
         auto buffer = std::unique_ptr<char[]>(new (std::nothrow) char[chunkSize]);
         if (!buffer)
             return send(req, 503, "{\"error\":\"update_memory\"}");
-        {
-            Lock lock;
-            if (updating)
-                return send(req, 409, "{\"error\":\"update_busy\"}");
-            updating = true;
-            screen->cancel(nowMs());
-            app->runtime().shutdown(nowMs());
-        }
+        if(!beginUpdate())return send(req,409,"{\"error\":\"update_busy_or_motion\"}");
         esp_ota_handle_t update = 0;
         esp_err_t error = esp_ota_begin(partition, req->content_len, &update);
         size_t left = req->content_len;
@@ -386,6 +386,11 @@ esp_err_t handler(httpd_req_t *req) {
         if (n <= 0)
             return ESP_FAIL;
         offset += n;
+    }
+    if(path=="/api/v1/firmware") {
+        Configuration active;{Lock lock;active=app->config();}
+        const auto response=usc::idf::firmwareRequest(req->method==HTTP_GET?"GET":"POST",body,active);
+        return send(req,response.status,response.body);
     }
     if (path == "/api/v1/wifi" && req->method == HTTP_GET)
         return send(req, 200, wifiStatus());
@@ -488,11 +493,7 @@ usc::idf::UsbReply usbRequest(const UsbRequest &request, const usc::idf::UsbRead
             return {400, "{\"error\":\"image_size\"}"};
         auto buffer = std::unique_ptr<uint8_t[]>(new (std::nothrow) uint8_t[4096]);
         if (!buffer) return {503, "{\"error\":\"update_memory\"}"};
-        {
-            Lock lock;
-            if (updating) return {409, "{\"error\":\"update_busy\"}"};
-            updating = true; screen->cancel(nowMs()); app->runtime().shutdown(nowMs());
-        }
+        if(!beginUpdate())return {409,"{\"error\":\"update_busy_or_motion\"}"};
         esp_ota_handle_t update = 0;
         auto error = esp_ota_begin(partition, request.bytes, &update);
         mbedtls_sha256_context hash;
@@ -526,6 +527,11 @@ usc::idf::UsbReply usbRequest(const UsbRequest &request, const usc::idf::UsbRead
         auto response = usc::idf::remoteRequest(active,request.body);
         return {response.status,std::move(response.body)};
     }
+    if(path=="/api/v1/firmware") {
+        Configuration active;{Lock lock;active=app->config();}
+        auto response=usc::idf::firmwareRequest(post?"POST":"GET",request.body,active);
+        return {response.status,std::move(response.body)};
+    }
     Lock lock;
     if (updating && post) return {423, "{\"error\":\"updating\"}"};
     if (post && path == "/api/v1/restart") {
@@ -555,15 +561,20 @@ void controls(void *) {
             Lock lock;
             if (!updating) {
                 auto now = nowMs();
+                if(idf::bluetoothDisconnected()) {
+                    if(auto *device=app->runtime().find(idf::bluetoothTarget())){device->shutdown(now);if(auto *rotor=device->protocolRotator())rotor->protocol().resetSession();}
+                    app->runtime().invalidateControl(idf::bluetoothTarget());
+                }
                 idf::Packet packet;
                 for (unsigned n = 0; n < 8 && idf::networkReceive(packet); ++n) {
+                    if(packet.peer.starts_with("legacy:spp:")&&!idf::bluetoothCurrent(packet.peer))continue;
                     if (packet.peer.starts_with("legacy:")) {
                         const auto response=app->request("POST","/api/v1/legacy",packet.data,now);
                         JsonDocument reply;deserializeJson(reply,response.body);
                         idf::networkSend(packet.peer,reply["reply"]|"");
                         continue;
                     }
-                    if (factory->ingest(packet.peer, packet.data, now))
+                    if (factory->ingest(packet.peer, packet.data, app->runtime(), now))
                         continue;
                     JsonDocument d;
                     if (deserializeJson(d, packet.data) || d["v"] != 1)
@@ -643,7 +654,7 @@ void display(void *) {
             Lock lock;
             maximum(performance.waitMaxUs, esp_timer_get_time() - waiting);
             auto now = nowMs();
-            const unsigned requestedBrightness=app->config().setup["brightness"]|100u;
+            const unsigned requestedBrightness=app->brightness();
             if(brightness!=requestedBrightness){board_p4_set_brightness((requestedBrightness*255+50)/100);brightness=requestedBrightness;}
             if (!updating)
                 screen->touch({read == ESP_OK, pressed, {double(x), double(y)}, now, 0});
@@ -780,6 +791,7 @@ extern "C" void app_main() {
         httpd_register_uri_handler(server, &get);
     }
     if (!usc::idf::usbApiStart(usbRequest)) ESP_LOGE("usc", "USB API start failed");
+    if(!usc::idf::firmwareStart({beginUpdate,[]{Lock lock;updating=false;},[]{esp_restart();}}))ESP_LOGE("usc","Firmware service start failed");
     xTaskCreatePinnedToCore(controls, "usc-control", 12288, nullptr, 8, nullptr, 0);
     xTaskCreatePinnedToCore(display, "usc-display", 12288, nullptr, 4, nullptr, 1);
     if (error.empty() && network)

@@ -11,6 +11,22 @@ JSON HTTP расположен в `/api/v1`. Каждый POST требует `X
 | GET `/state` | Время контроллера now, boot, revision, trial, restartRequired, устройства |
 | GET `/wifi` | Состояние станции: connected, connecting, scanning, trial, SSID, IP и ошибка; без паролей |
 | GET `/config` | Конфигурация с версией, без секретов |
+| GET `/settings-catalog` | Типизированные настройки устройств: пути, группы, подписи EN/RU, типы и пределы |
+| GET `/rotator/<id>/state` | Настройки местной поворотки, калибровка/исходные показания и отчёты экспериментов |
+| POST `/device-settings` | `{device,expectedRevision,changes:{"dot.path":value}}`; проверить и сохранить настройки устройства |
+| GET `/display` | Настройки яркости, канал датчика, ревизия и `state`: brightness, automatic, необязательный rawAdc, fault |
+| POST `/display-settings` | `{expectedRevision,brightness}` либо `{expectedRevision,automatic,manual,minimum,maximum,dark_adc,bright_adc,sensor}`; проверка и сохранение настроек экрана |
+| POST `/brightness` | `{brightness,expectedRevision?}`; 5–100%, сохраняет ручную яркость и выключает автоматику |
+| GET `/inputs` | Исходные показания физических входов и состояние профилей |
+| POST `/input-read` | `{channel:{device,channel}}`; нормированное значение и rawAdc либо 503 при недоступности |
+| GET `/pinout/<driver>` | Корпус и карта физических выводов/каналов pcf8575, pca9685, 74hc595 |
+| POST `/config/propose-device` | `{expectedRevision,options,pins?}`; проверенное подключение и проект конфигурации, без применения |
+| POST `/config/propose-inputs` | `{expectedRevision,target,encoder?,joystick?,button?}`; профиль ввода и предложенное подключение |
+| POST `/config/digital` | `{expectedRevision,config?,op?,profile?,index?,device?,signal?,binding?,target?,enabled?}`; выбор цифровых каналов или изменённый черновик, без применения |
+| POST `/remote` | `{device,expectedRevision?,path,method,form?}`; ограниченный HTTP-прокси настроенного контроллера |
+| POST `/firmware-settings` | `{expectedRevision,repository,asset}`; источник выпусков, пустой репозиторий допустим |
+| GET `/firmware` | Состояние обновления P4, прогресс, ошибка, сведения о выпуске и окно ArduinoOTA |
+| POST `/firmware` | `{action:"check"}`, `{action:"update_url",url,sha256?}`, `{action:"arm",password}` либо `{action:"disarm"}`; обновление P4 |
 | GET `/catalog` | Типы/размеры виджетов, виды устройств |
 | POST `/command` | Команда устройства; результат и ID запроса |
 | POST `/operation` | `{device,request}`; последний сохранённый результат |
@@ -79,3 +95,7 @@ GET `/settings-catalog` возвращает пути, группы, подпи�
 POST `/remote` принимает `{device,expectedRevision?,path,method,form?}`: ограниченный HTTP-прокси к настроенному G5500/LDG без перенаправлений и только для разрешённых `/api/` путей. Параметры удалённого привода сохраняются на его контроллере. POST `/legacy` принимает `{device,input,expires}` и возвращает ответ родного парсера логгера; LAN-службы используют тот же защищённый маршрут.
 
 `/performance` дополнительно показывает `networkStackFree`, `displayStackFree`, `controlStackFree` в байтах, `freeInternal`, `minimumInternal`, `largestInternal`, `freePsram`. Поток `/frame/stream` доступен на плате и в симуляторе.
+
+Примеры и подключение: [органы ввода, интеграции и обновления](peripherals.ru.md). Служба обновления работает на P4; предпросмотр на компьютере не устанавливает образы. Обновление запрещено при движении, настройке тюнера, небезопасных показаниях радио местной матрицы и неподтверждённой конфигурации.
+
+`POST /config/digital` работает с черновиком `config` (по умолчанию активная конфигурация) и ничего не сохраняет. `op`: `choices` (по умолчанию), `expander`, `button`, `move`, `remove`, `signal`, `bind`. Для кнопки указываются `profile` и `index` с нуля, для сигнала — `device`, `signal:"ptt"|"inhibit"`, `index`. `binding:{device,channel,inverted}` задаёт канал; `device:"@gpio"` с `channel` равным номеру GPIO создаёт привязку прямого входа/выхода. `target` задаёт устройство при добавлении/переносе кнопки; `enabled` включает сигнал. Ответ содержит `config`, `choices` с признаками `used`, а для `target` — доступные `actions` с числом параметров. Черновик применяется обычными `/config/stage` и `/config/confirm`. В `/config/propose-device` поля `options.pttIo` и `options.inhibitIo` выбирают `gpio`, `relay`, `newpcf` или ID существующего расширителя.

@@ -3,6 +3,8 @@
 #include "usc/inputs.hpp"
 #include "usc/local.hpp"
 #include "usc/wifi.hpp"
+#include "usc/display.hpp"
+#include "modbus_config.hpp"
 #include <set>
 namespace usc {
 namespace {
@@ -127,11 +129,32 @@ std::string validateBoardConfiguration(const Configuration &c, const BoardProfil
             return "peer_identity";
         if (peer.empty() || !peers.insert(peer).second)
             return "peer_identity";
-        if (transport == "uart" || transport == "rs485") {
+        if (transport == "uart" || transport == "rs485" || transport == "modbus") {
             unsigned port = p["uart"] | 99u;
             if (port == 0 || port > 4 || !uarts.insert(port).second || !claim(p["tx"] | -1) ||
-                !claim(p["rx"] | -1) || (transport == "rs485" && !claim(p["de"] | -1)))
+                !claim(p["rx"] | -1) || (transport != "uart" && !claim(p["de"] | -1)))
                 return "peer_uart_conflict";
+            if(!p["aux"].isNull()&&(!p["aux"].is<int>()||!claim(p["aux"].as<int>())))return "peer_aux_pin";
+            if(!p["readyHigh"].isNull()&&!p["readyHigh"].is<bool>())return "peer_aux_level";
+            for(auto key:{"baud","intervalMs","parity","stopBits"})if(!p[key].isNull()&&!p[key].is<unsigned>())return "peer_serial_settings";
+            forkrot::UartConfig line{p["baud"]|115200u,uint8_t(p["parity"]|(transport=="modbus"?1u:0u)),uint8_t(p["stopBits"]|1u)};
+            if((p["parity"]|0u)>2||(p["stopBits"]|1u)>2||!line.valid())return "peer_serial_settings";
+            if(transport=="modbus") {
+                for(auto [key,maximum]:{std::pair{"address",247u},std::pair{"node",247u},std::pair{"first",247u},std::pair{"count",4u}})
+                    if(!p[key].isNull()&&(!p[key].is<unsigned>()||!p[key].as<unsigned>()||p[key].as<unsigned>()>maximum))return "modbus_settings";
+
+                forkrot::ModbusConfig m;m.address=p["address"]|1u;m.node=p["node"]|201u;m.first=p["first"]|201u;m.count=p["count"]|1u;
+                m.uart1={p["baud"]|115200u,uint8_t(p["parity"]|1u),uint8_t(p["stopBits"]|1u)};
+                if(m.validate())return "modbus_settings";
+                const std::string role=p["role"]|"hud";
+                if(role!="hud"&&role!="controller")return "modbus_role";
+                if(role=="controller"){
+                    bool found=false;for(auto d:c.devices.as<JsonArrayConst>())if(std::string_view(p["device"]|"")==std::string_view(d["id"]|"")&&std::string_view(d["kind"]|"")=="rotator"&&(std::string_view(d["driver"]|"")=="local"||std::string_view(d["driver"]|"")=="simulation"))found=true;
+                    if(!found)return "modbus_device";
+                }
+            }
+            const unsigned interval=p["intervalMs"]|100u;
+            if(interval<100||interval>10000)return "peer_interval";
         } else if (transport != "udp" && transport != "mqtt" && transport != "ldg_http" &&
                    transport != "ldg_mqtt")
             return "peer_transport";
@@ -143,6 +166,19 @@ std::string validateBoardConfiguration(const Configuration &c, const BoardProfil
         if (transport == "ldg_mqtt" && std::string_view(p["baseTopic"] | "").empty())
             return "ldg_topic";
     }
+    auto bluetooth=c.network["bluetooth"];
+    const std::string btMode=bluetooth["mode"]|"disabled";
+    if(btMode!="disabled") {
+        if(btMode!="hc05")return "bluetooth_external_required";
+        const unsigned uart=bluetooth["uart"]|99u;
+        if(!uart||uart>4||!uarts.insert(uart).second||!claim(bluetooth["tx"]|-1)||!claim(bluetooth["rx"]|-1)||
+           (!bluetooth["state"].isNull()&&!claim(bluetooth["state"]|-1)))return "bluetooth_uart_conflict";
+        if(!forkrot::UartConfig::baudAllowed(bluetooth["baud"]|9600u))return "bluetooth_baud";
+        bool found=false;const std::string target=bluetooth["device"]|(c.network["legacyDevice"]|"");
+        for(auto d:c.devices.as<JsonArrayConst>())if(target==(d["id"]|"")&&std::string_view(d["kind"]|"")=="rotator")found=true;
+        if(!found)return "bluetooth_device";
+    }
+    std::set<std::pair<std::string,unsigned>> modbusAddresses;
     for (auto d : c.devices.as<JsonArrayConst>()) {
         std::string driver = d["driver"] | "", kind = d["kind"] | "", id = d["id"] | "";
         if (driver == "simulation")
@@ -158,8 +194,12 @@ std::string validateBoardConfiguration(const Configuration &c, const BoardProfil
             for (auto p : c.network["peers"].as<JsonArrayConst>())
                 if (std::string_view(p["id"] | "") == std::string_view(d["peer"] | "")) {
                     std::string transport = p["transport"] | "udp";
-                    if (driver == "usc" && (transport == "uart" || transport == "rs485"))
+                    if (driver == "usc" && (transport == "uart" || transport == "rs485" || transport == "modbus"))
                         return "usc_requires_udp_or_mqtt";
+                    if(transport=="modbus") {
+                        const unsigned address=d["address"]|(p["address"]|1u),first=p["first"]|201u,count=p["count"]|1u;
+                        if(driver!="g5500_hud"||std::string_view(p["role"]|"hud")!="hud"||!address||address>247||(address>=first&&address<first+count)||!modbusAddresses.insert({d["peer"]|"",address}).second)return "modbus_address";
+                    }
                     if (driver == "usc" && transport == "udp" &&
                         std::string(p["key"] | "").size() < 16)
                         return "udp_peer_key_required";
@@ -253,6 +293,7 @@ std::string validateBoardConfiguration(const Configuration &c, const BoardProfil
                         return "matrix_channel_conflict";
         }
     }
-    return validateInputs(c, &resources);
+    auto error=validateDisplay(c,&resources);
+    return error.empty()?validateInputs(c, &resources):error;
 }
 } // namespace usc

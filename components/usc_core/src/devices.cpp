@@ -91,7 +91,7 @@ Reply Rotator::command(const Command &c, Millis now) {
         break;
     case Op::Target:
         result = core_.target({float(c.a), float(c.b), true, core_.model == forkrot::Model::G5500},
-                              false, now);
+                              c.external, now);
         break;
     case Op::Jog:
     case Op::Release: {
@@ -266,7 +266,7 @@ Snapshot LdgTuner::snapshot(Millis now) const {
         s.swr = state.meter.swr;
     }
     s.antenna = state.antenna == ANT_UNKNOWN ? -1 : int(state.antenna) - 1;
-    auto mode = ldg::operatingMode(state);
+    auto mode = state.mode==MODE_BYPASS?MODE_BYPASS:ldg::operatingMode(state);
     s.mode = mode == MODE_AUTO         ? "auto"
              : mode == MODE_MANUAL     ? "manual"
              : mode == MODE_CONTROLLED ? "controlled"
@@ -285,7 +285,7 @@ Reply LdgTuner::command(const Command &c, Millis now) {
         cmd = TUNER_CMD_FULL_TUNE;
         break;
     case Op::Bypass:
-        cmd = TUNER_CMD_BYPASS;
+        {const auto state=core_.state(now);cmd=state.mode==MODE_BYPASS?(state.tuningManaged?TUNER_CMD_CONTROLLED_MODE:TUNER_CMD_AUTO_MODE):TUNER_CMD_BYPASS;}
         break;
     case Op::Antenna:
         if (c.index == 0)
@@ -399,10 +399,12 @@ Reply SimulatedTuner::command(const Command &c, Millis now) {
             state_.mode = c.index == 0 ? "manual" : c.index == 1 ? "auto" : "controlled";
         break;
     case Op::Bypass:
-        state_.mode = "bypass";
+        if (state_.mode == "bypass") state_.mode = operatingMode_;
+        else { operatingMode_ = state_.mode; state_.mode = "bypass"; }
         break;
     case Op::TuneMemory:
     case Op::TuneFull:
+        if (state_.mode == "bypass") state_.mode = operatingMode_;
         tuneAt_ = now;
         tuneDuration_ = c.op == Op::TuneFull ? 2800 : 1400;
         state_.busy = true;

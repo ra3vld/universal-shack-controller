@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Browser controls keep their own layout; commands use the shared guarded runtime.
+import {digitalChannelField,matrixSignalFields} from './peripherals.js';
 export function createStationUi({api,command,getConfig,getState,getStateAge=()=>0,reload,notice,language}) {
  const root=document.getElementById('deviceCards'),cache=new Map(),filters=new Map(),histories=new Map(),historyModes=new Map();
  const text=(en,ru)=>language()==='ru'?ru:en;
@@ -8,22 +9,27 @@ export function createStationUi({api,command,getConfig,getState,getStateAge=()=>
  const actionTitle=(op,index=0)=>({stop:'STOP',confirm:text('Confirm','Подтвердить'),memory_tune:'MEM TUNE',full_tune:'FULL TUNE',bypass:'BYPASS',antenna:'ANT '+(index+1),mode:text('Change mode','Сменить режим'),preset:'P'+(index+1),route:'ANT '+(index+1),disconnect:'GND',reset_fault:text('Reset fault','Сброс ошибки')}[op]||op);
  const button=(parent,label,action,cls='')=>{const b=el('button',cls,label);b.type='button';b.onclick=async()=>{try{await action();}catch(e){notice(e.message,true);}};parent.append(b);return b;};
  const input=(parent,label,type='number',value='')=>{const l=el('label','',label),i=el('input');i.type=type;i.value=value;i.setAttribute('aria-label',label);l.append(i);parent.append(l);return i;};
+ const uuid=()=>{const a=crypto.getRandomValues(new Uint8Array(16));a[6]=(a[6]&15)|64;a[8]=(a[8]&63)|128;return [...a].map((v,i)=>([4,6,8,10].includes(i)?'-':'')+v.toString(16).padStart(2,'0')).join('');};
+ const owner='web-hold:'+uuid();
  let jog=null,serial=0,keyboardDevice=null;const keys=new Set();
  async function sendJog(session,release=false){
   const s=getState(),d=s.devices.find(d=>d.id===session.device);
   if(!d)return;
   // Never renew a gesture across a restart or device reinstallation.
   if(!release&&(s.boot!==session.boot||d.epoch!==session.epoch||getStateAge()>500)){stopJog();return;}
-  await api('command',{device:d.id,request:crypto.randomUUID?crypto.randomUUID():`jog-${Date.now()}-${++serial}`,owner:'web-hold',
-   epoch:session.epoch,expires:(s.now+Math.floor(getStateAge())+150)>>>0,leaseMs:150,gesture:session.gesture,serial:++serial,
-   op:release?'release':'jog',a:session.az,b:session.el});
+  const reply=await api('command',{device:d.id,request:uuid(),owner,
+   epoch:session.epoch,expires:(s.now+Math.floor(getStateAge())+900)>>>0,leaseMs:1000,gesture:session.gesture,serial:++serial,
+   op:release?'release':'jog',a:session.az,b:session.el,absoluteSpeed:!!session.absoluteSpeed});
+  if(!release&&!['success','accepted','running'].includes(reply.result))throw Error(reply.detail||reply.result);
  }
  function stopJog(){const previous=jog;jog=null;if(previous){clearTimeout(previous.timer);sendJog(previous,true).catch(()=>{});}}
- function startJog(device,az,elValue){
+ function startJog(device,az,elValue,absoluteSpeed=false){
   stopJog();const s=getState(),d=s.devices.find(d=>d.id===device);if(!d?.connected)return;
-  const session={device,az,el:elValue,epoch:d.epoch,boot:s.boot,gesture:Date.now()>>>0};jog=session;
-  const renew=async()=>{if(jog!==session)return;try{await sendJog(session);}catch(e){notice(e.message,true);stopJog();return;}
-   if(jog===session)session.timer=setTimeout(renew,45);};renew();
+  const session={device,az,el:elValue,absoluteSpeed,epoch:d.epoch,boot:s.boot,gesture:(Date.now()>>>0)||1};jog=session;
+  const renew=async()=>{if(jog!==session)return;const started=performance.now();try{await sendJog(session);}catch(e){notice(e.message,true);stopJog();return;}
+   // A delayed acknowledgement already consumed the renewal interval.
+   // Задержанное подтверждение уже заняло интервал продления.
+   if(jog===session)session.timer=setTimeout(renew,Math.max(0,200-(performance.now()-started)));};renew();
  }
  window.addEventListener('blur',stopJog);document.addEventListener('visibilitychange',()=>{if(document.hidden)stopJog();});
  const keyboardAxes=()=>({az:(keys.has('ArrowRight')?1:0)-(keys.has('ArrowLeft')?1:0),el:(keys.has('ArrowUp')?1:0)-(keys.has('ArrowDown')?1:0)});
@@ -86,6 +92,13 @@ export function createStationUi({api,command,getConfig,getState,getStateAge=()=>
     const common=Object.fromEntries(Object.entries(changes).filter(([key])=>!key.startsWith('settings.')));
     if(Object.keys(common).length)await api('device-settings',{device:id,expectedRevision:config.revision,changes:common});
    }else await api('device-settings',{device:id,expectedRevision:config.revision,changes});dialog.close();await reload();},'primary');
+  if(device.kind==='matrix'&&device.driver==='local')button(body,'PTT / TX inhibit',()=>{
+   let draft=structuredClone(getConfig());const {dialog,body}=openDialog('PTT / TX inhibit');
+   const draw=async()=>{body.replaceChildren();await matrixSignalFields(body,{config:draft,id,api,language,onChange:async next=>{draft=next;await draw();}});
+    button(body,text('Add PCF8575','Добавить PCF8575'),async()=>{const r=await api('config/digital',{expectedRevision:draft.revision,config:draft,op:'expander'});draft=r.config;await draw();});
+    button(body,text('Save signals','Сохранить сигналы'),async()=>{await saveConfig(draft);dialog.close();},'primary');
+   };return draw();
+  });
   if(device.kind==='rotator'){
    const presets=el('details');presets.append(el('summary','',text('Presets','Пресеты')));
    const pform=el('div','form-grid'),slot=input(pform,text('Preset 1–4','Пресет 1–4'),'number',1),label=input(pform,text('Preset name','Имя пресета'),'text',''),az=input(pform,'AZ','number',getState().devices.find(d=>d.id===id)?.az??0),elev=input(pform,'EL','number',getState().devices.find(d=>d.id===id)?.el??0);
@@ -152,7 +165,7 @@ export function createStationUi({api,command,getConfig,getState,getStateAge=()=>
   }
  }
  function faults(){const {body}=openDialog(text('All faults','Все ошибки'));const s=getState();const all=[s.fault,...s.devices.flatMap(d=>[d.fault&&`${d.label}: ${d.fault}`,!d.connected&&`${d.label}: ${text('offline','нет связи')}`])].filter(Boolean);for(const e of all)body.append(el('p','fault',e));if(!all.length)body.append(el('p','',text('No faults','Ошибок нет')));}
- function makeCard(w,d){const card=el('article','card web-widget '+(w.size||'full'));card.dataset.device=d.id;card.dataset.widget=w.id;card.tabIndex=0;card.setAttribute('aria-label',d.label);const c={card,w,buttons:[]};
+ function makeCard(w,d){const card=el('article','card web-widget '+(w.size||'full'));card.dataset.device=d.id;card.dataset.kind=d.kind;card.dataset.widget=w.id;card.tabIndex=0;card.setAttribute('aria-label',d.label);const c={card,w,buttons:[]};
   const head=el('div','section-title');c.title=el('h2');head.append(c.title);button(head,'⚙',()=>settings(d.id));card.append(head);c.status=el('div','badge');card.append(c.status);c.reading=el('div','reading');card.append(c.reading);
   const controls=el('div','widget-controls');card.append(controls);c.controls=controls;
   const cmd=(label,op,args={},cls='')=>{const b=button(controls,label,()=>command(d.id,op,typeof args==='function'?args():args),cls);c.buttons.push({b,op,index:args.index});return b;};
@@ -173,7 +186,7 @@ export function createStationUi({api,command,getConfig,getState,getStateAge=()=>
    cmd(text('Manual','Ручной'),'mode',{index:0});cmd(text('Auto','Авто'),'mode',{index:1});cmd(text('Auto 1 hour','Авто 1 час'),'mode',{index:2});
    const held=el('div','manual-controls');hold(held,'AZ −',d.id,-1,0);hold(held,'AZ +',d.id,1,0);if(d.capabilities.el){hold(held,'EL −',d.id,0,-1);hold(held,'EL +',d.id,0,1);}controls.append(held);
    c.swipe=el('div','swipe-pad',text('Drag for speed · release to stop','Тяните для скорости · отпустите для остановки'));let origin;
-   c.swipe.onpointerdown=e=>{origin={x:e.clientX,y:e.clientY};c.swipe.setPointerCapture(e.pointerId);startJog(d.id,0,0);};
+   c.swipe.onpointerdown=e=>{origin={x:e.clientX,y:e.clientY};c.swipe.setPointerCapture(e.pointerId);startJog(d.id,0,0,true);};
    c.swipe.onpointermove=e=>{if(origin&&jog?.device===d.id){jog.az=Math.max(-1,Math.min(1,(e.clientX-origin.x)/100));jog.el=d.capabilities.el?Math.max(-1,Math.min(1,(origin.y-e.clientY)/100)):0;}};
    c.swipe.onpointerup=c.swipe.onpointercancel=c.swipe.onlostpointercapture=()=>{origin=null;stopJog();};controls.append(c.swipe);
    if(d.capabilities.speed){const speeds=el('div','pair speed-controls');for(const [axis,key] of [[0,'speedAz'],[1,'speedEl']]){if(axis&&!d.capabilities.el)continue;const i=input(speeds,axis?'EL %':'AZ %','range',d[key]??50);i.min=1;i.max=100;i.onchange=()=>command(d.id,'speed',{index:axis,a:Number(i.value)}).catch(e=>notice(e.message,true));}controls.append(speeds);}
@@ -184,7 +197,7 @@ export function createStationUi({api,command,getConfig,getState,getStateAge=()=>
    for(const [i,m] of ['manual','auto','controlled'].entries())cmd(m,'mode',{index:i});
   }else for(let input=0;input<d.capabilities.inputs;input++){
    const group=el('div','route-row');group.append(el('span','','IN '+(input+1)));for(let i=0;i<d.capabilities.ports;i++){const b=button(group,'ANT '+(i+1),()=>command(d.id,'route',{index:i,input}));c.buttons.push({b,op:'route',index:i,input});}
-   button(group,'GND',()=>command(d.id,'disconnect',{input}));controls.append(group);
+   const ground=button(group,'GND',()=>command(d.id,'disconnect',{input}));c.buttons.push({b:ground,op:'disconnect',input});controls.append(group);
   }
   return c;
  }
@@ -197,7 +210,7 @@ export function createStationUi({api,command,getConfig,getState,getStateAge=()=>
    c.title.textContent=d.label;c.status.textContent=[d.simulated?'SIM':'',d.connected?d.mode:text('Offline','Нет связи'),d.band,d.frequencyHz?number(d.frequencyHz/1e6)+' MHz':'',d.busy?'BUSY':'',d.fault].filter(Boolean).join(' · ');
    const s=d.kind==='rotator'?shown(d):d;c.reading.classList.toggle('high-swr',d.kind==='tuner'&&d.swr>2);c.reading.classList.toggle('raised-swr',d.kind==='tuner'&&d.swr>1.5&&d.swr<=2);
    c.reading.textContent=w.type==='value'?(w.parameter==='route'?(d.routes[w.index||0]<0?'GND':'ANT '+(d.routes[w.index||0]+1)):w.parameter.toUpperCase()+' '+number(d[w.parameter])):d.kind==='rotator'?`AZ ${number(s.az)}° / EL ${number(s.el)}°`:d.kind==='tuner'?`SWR ${number(d.swr)}`:d.routes.map(r=>r<0?'GND':'ANT '+(r+1)).join(' / ');
-   for(const {b,op,index,input}of c.buttons){b.disabled=!d.connected&&op!=='stop';b.classList.toggle('selected',op==='antenna'&&d.antenna===index||op==='route'&&d.routes[input]===index);}
+   for(const {b,op,index,input}of c.buttons){b.disabled=!d.connected&&op!=='stop';const selected=op==='antenna'&&d.antenna===index||op==='route'&&d.routes[input]===index||op==='disconnect'&&d.routes[input]<0||op==='bypass'&&d.mode==='bypass';b.classList.toggle('selected',selected);b.setAttribute('aria-pressed',String(selected));}
    if(c.az){for(const [i,n]of[[c.az,d.targetAz??d.az],[c.el,d.targetEl??d.el]])if(!i.dataset.dirty&&document.activeElement!==i)i.value=n??0;c.confirm.hidden=!(d.pendingAz||d.pendingEl);c.needle.style.transform=`rotate(${s.az||0}deg)`;}
    if(c.bars){const cfg=config.devices.find(x=>x.id===d.id),scale=cfg.meterScale||1000;c.meters.classList.toggle('needle-style',cfg.meterStyle==='needle');for(const {key,bar,value}of c.bars){const n=Math.max(0,d[key]||0),fraction=cfg.meterLog?Math.log1p(n)/Math.log1p(scale):n/scale;bar.style.height=Math.min(100,fraction*100)+'%';value.textContent=number(d[key])+' W';}}
   }
@@ -237,12 +250,18 @@ export function createStationUi({api,command,getConfig,getState,getStateAge=()=>
   const name=input(form,text('Name','Имя'),'text',''),axes=input(form,text('Axes 1–2','Осей 1–2'),'number',2),antennas=input(form,text('Antennas 1–32','Антенн 1–32'),'number',4),address=input(form,text('I2C address (decimal)','Адрес I2C (десятичный)'),'number',0);
   axes.min=1;axes.max=2;antennas.min=1;antennas.max=32;address.min=0;address.max=127;
   const activeLow=input(form,text('Active low','Активный низкий уровень'),'checkbox'),ptt=input(form,'PTT','checkbox'),inhibit=input(form,'TX inhibit','checkbox');
+  const signalSource=(label)=>{const row=el('label','',label),s=el('select');s.setAttribute('aria-label',label);
+   for(const [value,title]of [['gpio','GPIO'],['relay',text('Relay expander','Расширитель реле')],...(getConfig().hardware.io||[]).filter(i=>i.driver==='pcf8575').map(i=>[i.id,i.id]),['newpcf',text('New PCF8575','Новый PCF8575')]]){const o=el('option','',title);o.value=value;s.append(o);}row.append(s);form.append(row);return s;};
+  const pttIo=signalSource(text('PTT input source','Источник входа PTT')),inhibitIo=signalSource(text('TX inhibit output source','Источник выхода TX inhibit'));
+  const sources=()=>{for(const [select,inputSignal]of [[pttIo,true],[inhibitIo,false]]){const option=select.querySelector('option[value="relay"]');option.disabled=kind.value!=='matrix'||!(inputSignal?backend.value==='pcf8575':['pcf8575','pca9685','74hc595'].includes(backend.value));if(option.disabled&&select.value==='relay')select.value='gpio';select.disabled=kind.value!=='matrix'||!(inputSignal?ptt.checked:inhibit.checked);}};
+  form.addEventListener('change',sources);sources();
   const wiring=el('div');body.append(wiring);let candidate=null,assignments=[];
-  const preview=async()=>{candidate=await api('config/propose-device',{expectedRevision:getState().revision,options:{kind:kind.value,backend:backend.value,label:name.value,axes:Number(axes.value),antennas:Number(antennas.value),address:Number(address.value),activeLow:activeLow.checked,ptt:ptt.checked,inhibit:inhibit.checked},pins:assignments});
-   wiring.replaceChildren();for(const w of candidate.wiring){const row=el('label','',w.label);if(w.gpio>=0){const select=el('select');for(const gpio of w.choices){const o=el('option','','GPIO '+gpio);o.value=gpio;select.append(o);}select.value=w.gpio;select.disabled=!w.editable;select.onchange=async()=>{assignments=assignments.filter(p=>p.wire!==w.wire);assignments.push({wire:w.wire,gpio:Number(select.value)});try{await preview();}catch(e){notice(e.message,true);}};row.append(select);}wiring.append(row);}
+  form.oninput=()=>{candidate=null;assignments=[];wiring.replaceChildren();};
+  const preview=async()=>{candidate=await api('config/propose-device',{expectedRevision:getState().revision,options:{kind:kind.value,backend:backend.value,label:name.value,axes:Number(axes.value),antennas:Number(antennas.value),address:Number(address.value),activeLow:activeLow.checked,ptt:ptt.checked,inhibit:inhibit.checked,pttIo:pttIo.value,inhibitIo:inhibitIo.value},pins:assignments});
+   const draw=async()=>{wiring.replaceChildren();for(const w of candidate.wiring){const row=el('label','',w.label);wiring.append(row);if(w.scope==='signal'){await digitalChannelField(row,{config:candidate.config,locator:{device:candidate.id,signal:w.field,index:w.index},api,language,onChange:async next=>{candidate.config=next;await draw();},label:w.label});}else if(w.gpio>=0){const select=el('select');for(const gpio of w.choices){const o=el('option','','GPIO '+gpio);o.value=gpio;select.append(o);}select.value=w.gpio;select.disabled=!w.editable;select.onchange=async()=>{assignments=assignments.filter(p=>p.wire!==w.wire);assignments.push({wire:w.wire,gpio:Number(select.value)});try{await preview();}catch(e){notice(e.message,true);}};row.append(select);}}};await draw();
   };
   button(body,text('Show wiring','Показать подключение'),preview);
-  button(body,text('Add and save','Добавить и сохранить'),async()=>{await preview();await saveConfig(candidate.config);dialog.close();},'primary');
+  button(body,text('Add and save','Добавить и сохранить'),async()=>{if(!candidate)await preview();await saveConfig(candidate.config);dialog.close();},'primary');
  }
  document.getElementById('webFaults').onclick=faults;document.getElementById('editWebLayout').onclick=editLayout;
  document.getElementById('addDeviceWeb').onclick=addDevice;

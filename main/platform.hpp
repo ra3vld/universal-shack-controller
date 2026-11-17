@@ -1,4 +1,6 @@
 #pragma once
+#include "usc/ha.hpp"
+#include "modbus.hpp"
 #include "usc/application.hpp"
 #include "usc/drivers.hpp"
 #include "usc/local.hpp"
@@ -116,6 +118,9 @@ class Factory final : public DeviceFactory {
     Pins pins_;
     AdcPool adc_;
     InputManager inputs_;
+    HomeAssistant ha_;
+    ModbusLinks modbus_;
+    Millis reportAt_=0;
     bool controlsEnabled_ = true;
     IoRegistry io_;
     std::map<std::string, std::unique_ptr<I2c>> buses_;
@@ -150,6 +155,8 @@ class Factory final : public DeviceFactory {
     std::unique_ptr<Device> create(JsonVariantConst, uint64_t, std::string &) override;
     void tick(Runtime &, Millis) override;
     void reset() override;
-    bool ingest(std::string_view peer, std::string_view bytes, Millis);
+    bool ingest(std::string_view peer, std::string_view bytes, Runtime &, Millis);
+    bool readInput(const Channel &channel,double &value) override { return io_.read(channel,value); }
+    void inputState(JsonVariant out) const override { inputs_.state(out); }
 };
 } // namespace usc::idf

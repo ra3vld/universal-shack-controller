@@ -3,6 +3,23 @@
 #include <algorithm>
 #include <set>
 namespace usc {
+bool JoystickCalibration::valid() const {
+    return std::isfinite(minimum)&&std::isfinite(center)&&std::isfinite(maximum)&&
+           minimum>=0&&maximum<=1&&center-minimum>=.05&&maximum-center>=.05;
+}
+double JoystickCalibration::normalize(double raw) const {
+    return std::clamp(raw>=center?(raw-center)/(maximum-center):(raw-center)/(center-minimum),-1.,1.);
+}
+int Quadrature::sample(bool a,bool b) {
+    const int current=(a?2:0)|(b?1:0);
+    if(previous_<0){previous_=current;return 0;}
+    constexpr int transitions[]={0,1,-1,0,-1,0,0,1,1,0,0,-1,0,-1,1,0};
+    if((previous_^current)==3)quarters_=0;
+    else quarters_+=transitions[previous_*4+current];
+    previous_=current;
+    if(std::abs(quarters_)<4)return 0;
+    const int step=quarters_>0?1:-1;quarters_=0;return step;
+}
 std::vector<std::string> buttonActions(const Configuration &c, std::string_view target) {
     for (auto d : c.devices.as<JsonArrayConst>())
         if (target == (d["id"] | "")) {
@@ -93,6 +110,18 @@ std::string validateInputs(const Configuration &c, Resources *resources) {
             double dz = j["deadzone"] | .15, h = j["hysteresis"] | .02;
             if (!std::isfinite(dz) || !std::isfinite(h) || dz < .01 || dz > .5 || h < 0 || h > .1)
                 return "joystick_deadzone";
+            for(const char *axis:{"x","y"}) {
+                auto values=j["calibration"][axis];
+                if(!values.isNull()&&(!values["minimum"].is<double>()||!values["center"].is<double>()||!values["maximum"].is<double>()||
+                   !JoystickCalibration{values["minimum"],values["center"],values["maximum"]}.valid()))return "joystick_calibration";
+            }
+        }
+        if(!p["encoder"].isNull()) {
+            auto e=p["encoder"];
+            if(!rotator||!p["joystick"].isNull()||!claim(e["a"],DigitalRead)||!claim(e["b"],DigitalRead)||
+               (!e["button"].isNull()&&!claim(e["button"],DigitalRead)))return "control_encoder";
+            const double step=e["step"]|20.;
+            if(!std::isfinite(step)||step<.1||step>90||(e["axis"]|0u)>1)return "encoder_settings";
         }
     }
     return {};
@@ -115,6 +144,13 @@ void InputManager::configure(JsonVariantConst cfg) {
         p.swap = j["swap"] | false;
         p.deadzone = j["deadzone"] | .15;
         p.hysteresis = j["hysteresis"] | .02;
+        for(unsigned axis=0;axis<2;++axis) {
+            auto value=j["calibration"][axis?"y":"x"];
+            if(!value.isNull())p.calibration[axis]={value["minimum"],value["center"],value["maximum"]};
+        }
+        auto e=c["encoder"];p.encoder=!e.isNull();
+        p.encoderA=decodeChannel(e["a"]);p.encoderB=decodeChannel(e["b"]);p.encoderButton=decodeChannel(e["button"]);
+        p.encoderAxis=e["axis"]|0u;p.encoderStep=e["step"]|20.;p.encoderInverted=e["inverted"]|false;
         profiles_.push_back(std::move(p));
     }
 }
@@ -159,6 +195,25 @@ void InputManager::tick(Runtime &r, const Read &read, Millis now, bool enabled) 
         p.context = context;
         double az = 0, el = 0;
         bool any = false, opposed = false;
+        int encoderSteps=0;
+        if(p.encoder) {
+            double a=0,b=0,button=0;
+            if(!read(p.encoderA,a)||!read(p.encoderB,b))healthy=false;
+            else encoderSteps=p.quadrature.sample(a>=.5,b>=.5)*(p.encoderInverted?-1:1);
+            if(!p.encoderButton.device.empty()) {
+                if(!read(p.encoderButton,button))healthy=false;
+                const bool raw=button>=.5;
+                if(raw!=p.encoderRaw){p.encoderRaw=raw;p.encoderChanged=now;}
+                const bool pressed=raw&&elapsed(now,p.encoderChanged,40);
+                if(healthy&&pressed&&!p.encoderDown) {
+                    send(p,r,s,Op::Stop,now);
+                    if(s.capabilities.el)p.encoderAxis^=1;
+                    p.context=r.controlRevision(p.target);p.armed=false;
+                }
+                p.encoderDown=pressed;any|=raw;
+            }
+            any|=encoderSteps!=0;
+        }
         std::vector<Button *> clicked;
         for (auto &b : p.buttons) {
             double value = 0;
@@ -205,7 +260,7 @@ void InputManager::tick(Runtime &r, const Read &read, Millis now, bool enabled) 
                     healthy = false;
                     continue;
                 }
-                double delta = (raw - .5) * 2, amount = std::abs(delta);
+                double delta = p.calibration[axis].normalize(raw), amount = std::abs(delta);
                 any |= amount > p.deadzone;
                 if (amount <= p.deadzone)
                     p.axisActive[axis] = false;
@@ -253,6 +308,14 @@ void InputManager::tick(Runtime &r, const Read &read, Millis now, bool enabled) 
         }
         if (!p.armed)
             continue;
+        if(encoderSteps) {
+            const unsigned axis=s.capabilities.el?p.encoderAxis:0;
+            double azimuth=std::isfinite(s.targetAz)?s.targetAz:s.az;
+            double elevation=std::isfinite(s.targetEl)?s.targetEl:s.el;
+            auto &angle=axis?elevation:azimuth;
+            angle=std::clamp(angle+encoderSteps*p.encoderStep,axis?s.minimumEl:s.minimumAz,axis?s.maximumEl:s.maximumAz);
+            if(std::isfinite(azimuth)&&(!s.capabilities.el||std::isfinite(elevation)))send(p,r,s,Op::Target,now,azimuth,s.capabilities.el?elevation:0);
+        }
         for (auto *b : clicked) {
             Op op;
             if (parseOp(b->action, op) && op != Op::Stop)
@@ -279,6 +342,12 @@ void InputManager::tick(Runtime &r, const Read &read, Millis now, bool enabled) 
             else
                 release(p, r, s, now);
         }
+    }
+}
+void InputManager::state(JsonVariant out) const {
+    for(const auto &p:profiles_) {
+        auto v=out.add<JsonObject>();v["id"]=p.id;v["armed"]=p.armed;
+        if(p.encoder)v["encoderAxis"]=p.encoderAxis;
     }
 }
 } // namespace usc

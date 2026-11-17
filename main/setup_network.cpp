@@ -84,7 +84,7 @@ class SetupNetwork final : public MqttService {
     MqttStatus mqttState_;
     DiscoveryStatus scanState_;
     std::shared_ptr<const Configuration> config_;
-    std::string node_, uri_, fragment_, fragmentTopic_, nonce_;
+    std::string node_, uri_, fragment_, fragmentTopic_, nonce_, availabilityTopic_;
     bool fragmentRetained_ = false, apply_ = false, scanRequested_ = false;
     int fragmentExpected_ = 0, socket_ = -1;
     SearchTransport transport_ = SearchTransport::Udp;
@@ -215,6 +215,9 @@ class SetupNetwork final : public MqttService {
         cfg.credentials.username = settings.user.c_str();
         cfg.credentials.authentication.password = settings.password.c_str();
         cfg.broker.verification.crt_bundle_attach = esp_crt_bundle_attach;
+        availabilityTopic_="usc/"+node_+"/availability";
+        cfg.session.last_will.topic=availabilityTopic_.c_str();cfg.session.last_will.msg="offline";
+        cfg.session.last_will.msg_len=7;cfg.session.last_will.qos=1;cfg.session.last_will.retain=true;
         cfg.buffer.size = 4096;
         cfg.network.timeout_ms = 3000;
         client_ = esp_mqtt_client_init(&cfg);

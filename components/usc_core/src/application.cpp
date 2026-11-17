@@ -1,5 +1,7 @@
 #include "usc/application.hpp"
 #include "usc/settings.hpp"
+#include "usc/pinout.hpp"
+#include "usc/firmware.hpp"
 #include "usc/setup.hpp"
 #include <algorithm>
 namespace usc {
@@ -134,9 +136,19 @@ bool Application::saveSetup(Configuration next, uint32_t expectedRevision, Milli
     return true;
 }
 bool Application::saveBrightness(unsigned percent,uint32_t expectedRevision,std::string &error) {
-    if(store_.trial() || config().revision!=expectedRevision){error="config_conflict";return false;}
     if(percent<5 || percent>100){error="brightness_range";return false;}
-    auto next=config();next.setup["brightness"]=percent;
+    JsonDocument settings;
+    auto next=displaySettings(config());next.manual=percent;next.automatic=false;
+    ldg::writeBrightnessJson(settings,next);
+    settings["sensor"].set(config().setup["backlight"]["sensor"]);
+    return saveDisplay(settings.as<JsonVariantConst>(),expectedRevision,error);
+}
+bool Application::saveDisplay(JsonVariantConst settings,uint32_t expectedRevision,std::string &error) {
+    if(store_.trial() || config().revision!=expectedRevision){error="config_conflict";return false;}
+    auto next=config();next.setup["backlight"].set(settings);next.setup["brightness"]=settings["manual"];
+    error=validateDisplay(next);
+    if(error.empty())error=factory_.validate(next);
+    if(!error.empty())return false;
     if(store_.stage(std::move(next),expectedRevision,error)!=Result::Success)return false;
     if(store_.confirm(config().revision,error)!=Result::Success){std::string why;store_.rollback(why);return false;}
     return true;
@@ -198,6 +210,7 @@ bool Application::saveWifi(const WifiSettings &settings, uint32_t expectedRevisi
 }
 void Application::tick(Millis now) {
     factory_.tick(runtime_, now);
+    display_.tick(config(),[this](const Channel &channel,double &value){return factory_.readInput(channel,value);},now);
     runtime_.tick(now);
     if (store_.trial() && elapsed(now, trialAt_, 180000)) {
         std::string error;
@@ -218,6 +231,7 @@ std::string Application::state(Millis now) const {
     d["revision"] = config().revision;
     d["trial"] = store_.trial();
     d["fault"] = fault_;
+    display_.state(d["display"].to<JsonObject>(),config());
     auto devices = d["devices"].to<JsonArray>();
     for (const auto &s : runtime_.snapshots(now))
         encodeSnapshot(devices.add<JsonObject>(), s);
@@ -225,10 +239,35 @@ std::string Application::state(Millis now) const {
 }
 HttpResponse Application::request(std::string_view method, std::string_view path,
                                   std::string_view body, Millis now) {
+    if(method=="GET" && path.starts_with("/api/v1/pinout/")) {
+        const auto chip=chipPinout(path.substr(15));JsonDocument out;
+        if(chip.pins.empty())return error(404,"pinout_unknown");
+        out["name"]=chip.name;out["package"]=chip.package;
+        for(const auto &pin:chip.pins){auto v=out["pins"].add<JsonObject>();v["number"]=pin.number;v["label"]=pin.label;v["channel"]=pin.channel;}
+        return {200,json(out)};
+    }
+    if(method=="GET" && path=="/api/v1/inputs") {
+        JsonDocument out;
+        for(auto c:config().controls.as<JsonArrayConst>()) {
+            auto p=out["profiles"].add<JsonObject>();p["id"]=c["id"];
+            for(auto [kind,key]:{std::pair{"joystick","x"},{"joystick","y"},{"encoder","a"},{"encoder","b"},{"encoder","button"}}) {
+                double value;
+                if(!c[kind][key].isNull()&&factory_.readInput(decodeChannel(c[kind][key]),value)&&std::isfinite(value))p["raw"][key]=value;
+            }
+        }
+        auto runtime=out["runtime"].to<JsonArray>();factory_.inputState(runtime);
+        return {200,json(out)};
+    }
     if (method == "GET" && path == "/api/v1/state")
         return {200, state(now)};
     if (method == "GET" && path == "/api/v1/config")
         return {200, encodeConfig(config(), false)};
+    if (method == "GET" && path == "/api/v1/display") {
+        JsonDocument d;ldg::writeBrightnessJson(d,displaySettings(config()));
+        d["sensor"].set(config().setup["backlight"]["sensor"]);
+        display_.state(d["state"].to<JsonObject>(),config());d["revision"]=config().revision;
+        return {200,json(d)};
+    }
     if (method == "GET" && path == "/api/v1/settings-catalog")
         return {200, settingsCatalog(config())};
     constexpr std::string_view rotorPrefix = "/api/v1/rotator/";
@@ -261,10 +300,29 @@ HttpResponse Application::request(std::string_view method, std::string_view path
     JsonDocument d;
     if (deserializeJson(d, body.data(), body.size()))
         return error(400, "invalid_json");
-    if(path=="/api/v1/display-settings") {
-        if(!d["brightness"].is<unsigned>() || !d["expectedRevision"].is<uint32_t>())return error(400,"display_fields");
+    if(path=="/api/v1/input-read") {
+        const auto channel=decodeChannel(d["channel"]);double value;
+        if(channel.device.empty()||!factory_.readInput(channel,value)||!std::isfinite(value))return error(503,"control_input_unavailable");
+        JsonDocument out;out["value"]=value;out["rawAdc"]=std::lround(std::clamp(value,0.,1.)*4095);return {200,json(out)};
+    }
+    if(path=="/api/v1/display-settings" || path=="/api/v1/brightness") {
+        if(path=="/api/v1/display-settings" && !d["expectedRevision"].is<uint32_t>())return error(400,"display_fields");
+        const uint32_t revision=d["expectedRevision"]|config().revision;
         std::string why;
-        if(!saveBrightness(d["brightness"],d["expectedRevision"],why))return error(why=="config_conflict"?409:400,why);
+        bool ok;
+        if(d["brightness"].is<unsigned>())ok=saveBrightness(d["brightness"],revision,why);
+        else if(path=="/api/v1/display-settings")ok=saveDisplay(d.as<JsonVariantConst>(),revision,why);
+        else return error(400,"display_fields");
+        if(!ok)return error(why=="config_conflict"?409:400,why);
+        return {200,state(now)};
+    }
+    if(path=="/api/v1/firmware-settings") {
+        if(!d["expectedRevision"].is<uint32_t>()||d["expectedRevision"].as<uint32_t>()!=config().revision||store_.trial())return error(409,"config_conflict");
+        const std::string repository=d["repository"]|"",asset=d["asset"]|"universal_shack_controller-jc4880p4.bin";
+        if((!repository.empty()&&!validRepository(repository))||!validFirmwareAsset(asset))return error(400,"release_settings");
+        auto next=config();next.setup["firmware"]["repository"]=repository;next.setup["firmware"]["asset"]=asset;
+        std::string why;if(store_.stage(std::move(next),config().revision,why)!=Result::Success)return error(400,why);
+        if(store_.confirm(config().revision,why)!=Result::Success){std::string ignored;store_.rollback(ignored);return error(400,why);}
         return {200,state(now)};
     }
     return requestPost(path,d.as<JsonVariantConst>(),now);
@@ -272,10 +330,31 @@ HttpResponse Application::request(std::string_view method, std::string_view path
 HttpResponse Application::requestPost(std::string_view path,JsonVariantConst d,Millis now) {
     // Keep the dispatcher shallow: configuration replay invokes donor APIs below it.
     if(path=="/api/v1/config/propose-device") return proposeDeviceRequest(d,now);
+    if(path=="/api/v1/config/propose-inputs") return proposeInputsRequest(d,now);
+    if(path=="/api/v1/config/digital") return digitalRequest(d);
     if(path=="/api/v1/device-settings") return deviceSettingsRequest(d,now);
     if(path=="/api/v1/command") return deviceCommandRequest(d,now);
     if(path.starts_with("/api/v1/rotator/")) return nativeRotatorRequest(path,d,now);
     return configurationRequest(path,d,now);
+}
+HttpResponse Application::proposeInputsRequest(JsonVariantConst d,Millis) {
+    if(!d["expectedRevision"].is<uint32_t>()||d["expectedRevision"].as<uint32_t>()!=config().revision)return error(409,"config_conflict");
+    auto proposal=proposeInputs(config(),d["target"]|"",d["buttons"]|false,d["joystick"]|false,
+                                d["button"]|false,jc4880p4Profile(),d["buttonIo"]|"",d["encoder"]|false);
+    std::string why=proposal.error;
+    for(auto assignment:d["pins"].as<JsonArrayConst>())
+        if(why.empty()&&!proposal.setPin(assignment["wire"]|999u,assignment["gpio"]|-1,jc4880p4Profile(),why))break;
+    if(why.empty())why=validateConfiguration(proposal.config);
+    if(why.empty())why=validateBoardConfiguration(proposal.config,jc4880p4Profile());
+    if(!why.empty())return error(400,why);
+    JsonDocument out;deserializeJson(out["config"],encodeConfig(proposal.config,false));out["id"]=proposal.id;
+    for(unsigned i=0;i<proposal.wiring.size();++i) {
+        const auto &wire=proposal.wiring[i];auto w=out["wiring"].add<JsonObject>();
+        w["wire"]=i;w["label"]=wire.label;w["gpio"]=wire.gpio;w["editable"]=wire.editable;
+        auto choices=w["choices"].to<JsonArray>();if(wire.gpio>=0)choices.add(wire.gpio);
+        for(auto pin:freePins(jc4880p4Profile(),proposal.config,wire.role))choices.add(pin);
+    }
+    return {200,json(out)};
 }
 HttpResponse Application::configurationRequest(std::string_view path,JsonVariantConst d,Millis now) {
     if (path == "/api/v1/legacy") {
@@ -397,6 +476,7 @@ HttpResponse Application::proposeDeviceRequest(JsonVariantConst d,Millis) {
             (kind=="matrix" && options.backend<SetupBackend::Gpio)))return error(400,"device_backend");
         options.label=o["label"]|"";options.axes=o["axes"]|2u;options.antennas=o["antennas"]|4u;
         options.address=o["address"]|0u;options.ptt=o["ptt"]|false;options.inhibit=o["inhibit"]|false;
+        options.pttIo=o["pttIo"]|"";options.inhibitIo=o["inhibitIo"]|"";
         options.tci=o["tci"]|false;options.tciUri=o["tciUri"]|"";options.activeLow=o["activeLow"]|false;
         auto proposal=proposeDevice(config(),options,jc4880p4Profile());
         std::string why=proposal.error;
@@ -413,6 +493,7 @@ HttpResponse Application::proposeDeviceRequest(JsonVariantConst d,Millis) {
         for(unsigned i=0;i<proposal.wiring.size();++i) {
             const auto &wire=proposal.wiring[i];auto w=wiring.add<JsonObject>();
             w["wire"]=i;w["label"]=wire.label;w["gpio"]=wire.gpio;w["editable"]=wire.editable;
+            w["scope"]=wire.scope;w["owner"]=wire.owner;w["field"]=wire.field;w["index"]=wire.index;
             auto choices=w["choices"].to<JsonArray>();
             if(wire.gpio>=0)choices.add(wire.gpio);
             for(auto pin:freePins(jc4880p4Profile(),proposal.config,wire.role))choices.add(pin);

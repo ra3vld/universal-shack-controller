@@ -66,7 +66,7 @@ struct Command {
     std::string owner;
     uint32_t serial = 0;
     std::string label;
-    bool absoluteSpeed = false;
+    bool absoluteSpeed = false, external = false;
     bool operator==(const Command &) const = default;
 };
 struct Reply {
@@ -111,6 +111,10 @@ class Device {
     }
     virtual Rotator *protocolRotator() { return localRotator(); }
     virtual Snapshot snapshot(Millis now) const = 0;
+    virtual bool readyForUpdate(Millis now) const {
+        const auto state = snapshot(now);
+        return !state.busy && (state.simulated || !std::isfinite(state.forward) || state.forward <= 0);
+    }
     virtual Reply command(const Command &, Millis) = 0;
     virtual Result progress(const Command &, Millis) const {
         return Result::Unknown;

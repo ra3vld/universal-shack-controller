@@ -19,3 +19,11 @@
 #ioEditor fieldset{min-width:0;margin:16px 0;padding:16px;border:1px solid var(--line);border-radius:10px}#ioEditor legend{color:var(--accent);padding:0 8px}
 
 .device-settings-groups details{margin:12px 0;border-bottom:1px solid var(--line);padding:8px}.device-settings-groups summary{cursor:pointer;font-size:18px;color:var(--accent)}
+
+.chip-pinout{display:block;width:min(100%,430px);height:auto}.pinout-container{grid-column:1/-1}.chip-pinout text{font-family:ui-monospace,monospace}.pin-selected rect{stroke:#c5fff0;stroke-width:2}.web-widget[data-kind=tuner] .reading{font-size:56px;line-height:1.1;font-weight:700;letter-spacing:-1px}.settings-form input[type=checkbox]{width:26px;height:26px}
+.dialog-body fieldset{min-width:0;margin:14px 0;padding:16px;border:1px solid var(--line);border-radius:9px}.dialog-body legend{color:var(--accent);padding:0 8px}.chip-pinout{font-variant-numeric:tabular-nums}
+
+.web-widget.medium[data-kind=tuner] .reading{font-size:46px}.web-widget.small[data-kind=tuner] .reading{font-size:30px}
+
+.chip-pinout .pin-used{opacity:.3}.dialog-body [data-button-profile]{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:12px}.dialog-body [data-button-profile] label{display:flex;flex-direction:column;gap:6px;min-width:0}.dialog-body [data-button-profile] select{max-width:100%;min-width:0}
+.dialog-body [data-button-profile]>details{grid-column:1/-1}.dialog-body [data-button-profile] .chip-pinout{width:min(100%,430px)}

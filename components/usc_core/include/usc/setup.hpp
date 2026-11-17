@@ -19,7 +19,7 @@ enum class SetupBackend {
 struct DeviceOptions {
     Kind kind = Kind::Rotator;
     SetupBackend backend = SetupBackend::Simulation;
-    std::string label, tciUri;
+    std::string label, tciUri, pttIo, inhibitIo;
     unsigned axes = 2, antennas = 4, address = 0;
     bool activeLow = false, ptt = false, inhibit = false, tci = false, pwmExpander = false;
 };
@@ -42,9 +42,26 @@ SetupProposal proposeRemote(const Configuration &, const DiscoveredDevice &, con
                             const std::string &user, const std::string &password);
 SetupProposal proposeInputs(const Configuration &, std::string_view target, bool buttons,
                             bool joystick, bool joystickButton, const BoardProfile &,
-                            std::string_view buttonIo = {});
+                            std::string_view buttonIo = {}, bool encoder=false);
 bool placeSetupWidget(Configuration &, std::string_view id, Kind);
 bool setupCompleted(const Configuration &);
+struct DigitalChoice {
+    Channel channel;
+    std::string label;
+    bool used = false;
+};
+unsigned digitalUsers(const Configuration &, const Channel &);
+std::vector<DigitalChoice> digitalChoices(const Configuration &, bool input, const Channel &current,
+                                         const BoardProfile &);
+std::string addButtonExpander(Configuration &, std::string &error);
+bool assignDigital(Configuration &, JsonVariant binding, Channel selection, bool input,
+                   bool safeAsserted, const BoardProfile &, std::string &error);
+void releaseDigital(Configuration &, const Channel &);
+std::string addControlButton(Configuration &, std::string_view target, const BoardProfile &,
+                             std::string &error);
+std::string moveControlButton(Configuration &, std::string_view profile, unsigned index,
+                              std::string_view target, std::string &error);
+JsonVariant digitalBinding(Configuration &, JsonVariantConst locator);
 class SetupCoordinator {
     Application &app_;
     const BoardProfile &board_;

@@ -29,6 +29,7 @@ class RemoteDevice final : public Device {
 };
 class LegacyLdg final : public Device {
     Snapshot state_;
+    std::string bypassExitMode_="auto";
     std::string peer_;
     SendPacket send_;
     Millis received_ = 0, queried_ = 0;
@@ -51,6 +52,7 @@ class HudRotator final : public Device, public forkrot::HudTransport {
 
   public:
     Rotator *protocolRotator() override { return &rotor_; }
+    forkrot::Hud &hud() { return hud_; }
     HudRotator(DeviceId, std::string, uint64_t boot, uint64_t localNode, uint64_t remoteNode,
                forkrot::HudEndpoint, std::function<bool(const uint8_t *, size_t)>);
     bool sendHud(const forkrot::HudEndpoint &, const uint8_t *, size_t) override;

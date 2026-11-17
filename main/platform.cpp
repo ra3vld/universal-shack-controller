@@ -5,6 +5,7 @@
 #include "lwip/inet.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
+#include "esp_timer.h"
 #include <set>
 #include <cstring>
 namespace usc::idf {
@@ -270,6 +271,7 @@ bool I2c::readRegister(unsigned address,uint8_t reg,std::span<uint8_t> out) {
 }
 bool Factory::prepare(const Configuration &c, std::string &error) {
     config_ = c;
+    ha_.configure(c,networkNode(c),[](std::string_view topic,std::string_view data,bool){return networkSend("ha:"+std::string(topic),data);});
     inputs_.configure(c.controls);
     // Assert direct inhibit pins before initializing any relay or motor bus.
     for (auto d : c.devices.as<JsonArrayConst>())
@@ -371,8 +373,13 @@ bool Factory::prepare(const Configuration &c, std::string &error) {
     return true;
 }
 std::unique_ptr<Device> Factory::create(JsonVariantConst d, uint64_t epoch, std::string &error) {
-    if (std::string_view(d["driver"] | "") == "simulation")
-        return simulation_.create(d, epoch, error);
+    if (std::string_view(d["driver"] | "") == "simulation") {
+        auto device=simulation_.create(d,epoch,error);
+        if(device&&device->protocolRotator())for(auto p:config_.network["peers"].as<JsonArrayConst>())
+            if(std::string_view(p["transport"]|"")=="modbus"&&std::string_view(p["role"]|"hud")=="controller"&&std::string_view(d["id"]|"")==std::string_view(p["device"]|""))
+                if(!modbus_.attach(p["id"]|"",*device->protocolRotator(),nullptr,p,p["address"]|1u,epoch,error))return {};
+        return device;
+    }
     std::string id = d["id"] | "", label = d["label"] | id, kind = d["kind"] | "";
     std::string driver = d["driver"] | "", peer = d["peer"] | "";
     if (driver == "usc") {
@@ -390,24 +397,29 @@ std::unique_ptr<Device> Factory::create(JsonVariantConst d, uint64_t epoch, std:
         return device;
     }
     if (driver == "g5500_hud") {
-        forkrot::HudEndpoint endpoint{};
+        forkrot::HudEndpoint endpoint{};JsonVariantConst modbusPeer;unsigned busAddress=d["address"]|1u;
         for (auto p : config_.network["peers"].as<JsonArrayConst>())
             if (peer == (p["id"] | "")) {
-                endpoint.address = inet_addr(p["host"] | "");
+                if(std::string_view(p["transport"]|"")=="modbus") {modbusPeer=p;busAddress=d["address"]|(p["address"]|1u);}
+                endpoint.address = modbusPeer.isNull()?inet_addr(p["host"] | ""):busAddress;
                 endpoint.port = p["port"] | 4534u;
                 endpoint.mqtt = std::string_view(p["transport"] | "") == "mqtt";
                 endpoint.uart = std::string_view(p["transport"] | "") == "uart" ||
-                                std::string_view(p["transport"] | "") == "rs485";
+                                std::string_view(p["transport"] | "") == "rs485" || !modbusPeer.isNull();
             }
+        if(endpoint.uart&&modbusPeer.isNull())endpoint.address=0;
         uint64_t remoteNode = 0;
         decodeEpoch(d["node"], remoteNode);
         if (endpoint.mqtt)
             endpoint = forkrot::HudEndpoint::mqttNode(remoteNode);
         auto device = std::make_unique<HudRotator>(
             id, label, epoch, hudLocalNode(), remoteNode, endpoint,
-            [peer](const uint8_t *data, size_t size) {
+            [this,peer,busAddress,isModbus=!modbusPeer.isNull()](const uint8_t *data, size_t size) {
+                if(isModbus)return modbus_.send(peer,busAddress,data,size,esp_timer_get_time()/1000);
                 return networkSend(peer, {reinterpret_cast<const char *>(data), size});
             });
+        if(modbusPeer.isNull())for(auto p:config_.network["peers"].as<JsonArrayConst>())if(peer==(p["id"]|"")&&endpoint.uart){device->hud().config.link.baud=p["baud"]|115200u;device->hud().config.link.intervalMs=p["intervalMs"]|100u;}
+        if(!modbusPeer.isNull()&&!modbus_.attach(peer,*device->protocolRotator(),&device->hud(),modbusPeer,busAddress,epoch,error))return {};
         remote_.push_back({peer, nullptr, device.get()});
         return device;
     }
@@ -439,6 +451,9 @@ std::unique_ptr<Device> Factory::create(JsonVariantConst d, uint64_t epoch, std:
             error = "el_range";
             return {};
         }
+        for(auto peer:config_.network["peers"].as<JsonArrayConst>())
+            if(std::string_view(peer["transport"]|"")=="modbus"&&std::string_view(peer["role"]|"hud")=="controller"&&id==(peer["device"]|""))
+                if(!modbus_.attach(peer["id"]|"",*device,nullptr,peer,peer["address"]|1u,epoch,error))return {};
         rotators_.push_back(std::move(io));
         return device;
     }
@@ -479,6 +494,13 @@ std::unique_ptr<Device> Factory::create(JsonVariantConst d, uint64_t epoch, std:
     return {};
 }
 void Factory::tick(Runtime &runtime, Millis now) {
+    modbus_.tick(runtime,now,controlsEnabled_);
+    ha_.tick(runtime,now,mqttService().status().connected);
+    if(!std::string_view(config_.network["reportHost"]|"").empty()&&elapsed(now,reportAt_,config_.network["reportIntervalMs"]|1000u)) {
+        reportAt_=now;auto *device=runtime.find(config_.network["reportDevice"]|config_.network["legacyDevice"]|"");
+        if(device){const auto state=device->snapshot(now);auto *rotor=device->protocolRotator();
+            if(rotor&&state.connected&&state.ageMs<1000&&std::isfinite(state.az))networkSend("n1mm:report",rotor->protocol().positionReport(state.az));}
+    }
     inputs_.tick(
         runtime, [this](const Channel &c, double &v) { return io_.read(c, v); }, now,
         controlsEnabled_);
@@ -551,6 +573,7 @@ void Factory::tick(Runtime &runtime, Millis now) {
         }
 }
 void Factory::reset() {
+    modbus_.clear();
     remote_.clear();
     localTuners_.clear();
     io_.safe();
@@ -562,7 +585,8 @@ void Factory::reset() {
     buses_.clear();
     simulation_.reset();
 }
-bool Factory::ingest(std::string_view peer, std::string_view bytes, Millis now) {
+bool Factory::ingest(std::string_view peer, std::string_view bytes, Runtime &runtime, Millis now) {
+    if(peer.starts_with("ha:")){JsonDocument d;if(deserializeJson(d,bytes))return true;return ha_.receive(peer.substr(3),d["payload"]|"",d["retained"]|false,d["received"]|0u,runtime,now,controlsEnabled_);}
     bool handled = false;
     for (auto &binding : remote_)
         if (binding.peer == peer) {

@@ -70,6 +70,7 @@ class LdgTuner final : public Device {
     ldg::Controller &core() {
         return core_;
     }
+    bool readyForUpdate(Millis now) const override { return core_.canPause(now); }
     Snapshot snapshot(Millis) const override;
     Reply command(const Command &, Millis) override;
     Result progress(const Command &, Millis) const override;
@@ -81,6 +82,7 @@ class LdgTuner final : public Device {
 };
 class SimulatedTuner final : public Device {
     Snapshot state_;
+    std::string operatingMode_ = "manual";
     Millis tuneAt_ = 0, tuneDuration_ = 0, tickAt_ = 0;
     bool tuned_ = false;
 

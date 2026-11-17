@@ -14,10 +14,17 @@ struct ReplyRoute { int fd; bool tcp; sockaddr_in address; uint32_t expires,conn
 std::vector<Socket> sockets;
 std::map<std::string,ReplyRoute> routes;
 std::string target;
+int reportFd=-1;sockaddr_in reportAddress{};
 uint32_t serial=0;
 uint32_t now() { return esp_timer_get_time()/1000; }
 }
 bool legacyStart(const Configuration &c) {
+    const std::string host=c.network["reportHost"]|"";
+    if(!host.empty()){
+        reportFd=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);if(reportFd<0)return false;
+        fcntl(reportFd,F_SETFL,O_NONBLOCK);reportAddress.sin_family=AF_INET;
+        reportAddress.sin_addr.s_addr=inet_addr(host.c_str());reportAddress.sin_port=htons(c.network["reportPort"]|12040u);
+    }
     target=c.network["legacyDevice"]|"";
     if(target.empty())return true;
     for(auto [key,port,tcp]:{std::tuple{"n1mmPort",12040,false},{"pstPort",1234,false},
@@ -63,6 +70,9 @@ void legacyPoll(char *buffer,size_t capacity,const std::function<void(std::strin
             else {close(s.client);s.client=-1;s.line.clear();break;}
         }
     }
+}
+bool legacyReport(std::string_view bytes) {
+    return reportFd>=0&&sendto(reportFd,bytes.data(),bytes.size(),MSG_DONTWAIT,reinterpret_cast<const sockaddr *>(&reportAddress),sizeof reportAddress)==int(bytes.size());
 }
 bool legacySend(std::string_view peer,std::string_view bytes) {
     if(!peer.starts_with("legacy:"))return false;

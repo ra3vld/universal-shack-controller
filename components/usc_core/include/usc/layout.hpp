@@ -51,6 +51,7 @@ struct Transform {
 class Viewport {
     const Page *page_ = nullptr;
     double width_ = 800, height_ = 456;
+    double cellWidth_ = 160, cellHeight_ = 152;
     Point offset_{};
 
   public:

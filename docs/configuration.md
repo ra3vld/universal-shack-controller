@@ -90,3 +90,7 @@ Optional top-level `setup` stores `completed`, `language` (`ru`/`en`), `brightne
 A joystick has `x`/optional `y` analog bindings, `invertX`, `invertY`, `swap`, `deadzone` (default 0.15 of half travel), and `hysteresis` (0.02). Its center is fixed at half the ADC range; there is no calibration step. Inputs require a neutral state before starting and after context changes. See [on-device setup](onboarding.md).
 
 Optional `network.legacyDevice` selects one local/simulated rotator for logger commands. `n1mmPort`, `pstPort`, `gs232Port`, `rotctldPort` default to 12040/1234/4533/4534; set a port to 0 to disable it. These LAN listeners have no HTTP authentication; enable them only on a trusted station network and restart after changing them. They retain the target’s mode, setup lock and motion protections.
+
+## Peripheral configuration
+
+See [inputs, integrations and updates](peripherals.md) for `setup.backlight`, calibrated input profiles, `network.bluetooth`, serial/token Modbus peers, `haDiscovery`, N1MM report fields and `setup.firmware`.

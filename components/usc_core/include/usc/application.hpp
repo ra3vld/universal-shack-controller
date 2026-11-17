@@ -2,6 +2,7 @@
 #pragma once
 #include "devices.hpp"
 #include "wifi.hpp"
+#include "display.hpp"
 #include <functional>
 namespace usc {
 struct HttpResponse {
@@ -23,12 +24,15 @@ class DeviceFactory {
     virtual bool prepare(const Configuration &, std::string &) = 0;
     virtual std::unique_ptr<Device> create(JsonVariantConst, uint64_t, std::string &) = 0;
     virtual void tick(Runtime &, Millis) {}
+    virtual bool readInput(const Channel &, double &) { return false; }
+    virtual void inputState(JsonVariant) const {}
     virtual void reset() = 0;
 };
 class Application {
     ConfigStore store_;
     DeviceFactory &factory_;
     Runtime runtime_;
+    DisplayControl display_;
     uint64_t boot_;
     uint32_t generation_ = 0;
     Millis trialAt_ = 0;
@@ -42,6 +46,8 @@ class Application {
     [[gnu::noinline]] HttpResponse requestPost(std::string_view,JsonVariantConst,Millis);
     [[gnu::noinline]] HttpResponse configurationRequest(std::string_view,JsonVariantConst,Millis);
     [[gnu::noinline]] HttpResponse proposeDeviceRequest(JsonVariantConst,Millis);
+    [[gnu::noinline]] HttpResponse proposeInputsRequest(JsonVariantConst,Millis);
+    [[gnu::noinline]] HttpResponse digitalRequest(JsonVariantConst);
     [[gnu::noinline]] HttpResponse deviceSettingsRequest(JsonVariantConst,Millis);
     [[gnu::noinline]] HttpResponse deviceCommandRequest(JsonVariantConst,Millis);
     [[gnu::noinline]] HttpResponse nativeSettingsRequest(std::string_view,JsonVariantConst,Millis);
@@ -55,10 +61,14 @@ class Application {
     bool saveWifi(const WifiSettings &, uint32_t expectedRevision, Millis, std::string &);
     bool saveLanguage(std::string_view, uint32_t expectedRevision, std::string &);
     bool saveBrightness(unsigned, uint32_t expectedRevision, std::string &);
+    bool saveDisplay(JsonVariantConst, uint32_t expectedRevision, std::string &);
+    unsigned brightness() const { return display_.percent(); }
+    bool sampleInput(const Channel &channel,double &value) { return factory_.readInput(channel,value); }
     bool saveSetup(Configuration, uint32_t expectedRevision, Millis, std::string &);
     bool restartRequested() const {
         return restartRequested_;
     }
+    bool trial() const { return store_.trial(); }
     bool setupEditing() const {
         return setupEditing_;
     }

@@ -650,25 +650,29 @@ void Screen::renderWidget(const Widget &w, const Snapshot &s) {
             state.geometry.innerRadius = 10000;
             state.geometry.outerRadius = 10001;
         } else if (w.type == "tuner.full") {
-            label(root, 14, 53, 40, "SWR", 14);
-            label(root, 58, 43, 90, number(s.swr), 32,s.swr>2?0xff6b6b:s.swr>1.5?0xf0b85c:0xe4edf6);
+            auto *swrCaption = label(root, 8, 32, 140, "SWR", 14);
+            lv_obj_set_style_text_align(swrCaption, LV_TEXT_ALIGN_CENTER, 0);
+            auto *swrValue = label(root, 8, 48, 140, std::isfinite(s.swr)?number(s.swr):"--", 28,
+                                  s.swr>2?0xff6b6b:s.swr>1.5?0xf0b85c:0xe4edf6);
+            lv_obj_set_style_text_font(swrValue, &usc_widget_font_56, 0);
+            lv_obj_set_style_text_align(swrValue, LV_TEXT_ALIGN_CENTER, 0);
             for (unsigned i = 0; i < 2; ++i) {
                 const int x = needleMeter ? 8 : 8 + int(i) * 70;
-                auto *caption = label(root, x, needleMeter ? 84 + int(i)*100 : 84, needleMeter ? 140 : 70, i ? "REF" : "FWD", 14);
+                auto *caption = label(root, x, needleMeter ? 102 + int(i)*88 : 112, needleMeter ? 140 : 70, i ? "REF" : "FWD", 14);
                 lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_CENTER, 0);
                 const double fraction=ldg::meterFraction(i ? s.reflected : s.forward,meterScale,meterLog);
                 if (needleMeter) {
                     auto *arc=lv_arc_create(root);
-                    lv_obj_set_pos(arc,8,94+int(i)*100);lv_obj_set_size(arc,140,140);
+                    lv_obj_set_pos(arc,28,116+int(i)*88);lv_obj_set_size(arc,100,100);
                     lv_arc_set_bg_angles(arc,180,360);lv_arc_set_range(arc,0,1000);
                     lv_arc_set_value(arc,0);lv_obj_remove_style(arc,nullptr,LV_PART_KNOB);
                     lv_obj_set_style_arc_width(arc,4,LV_PART_MAIN);
                     lv_obj_set_style_arc_color(arc,lv_color_hex(0x294359),LV_PART_MAIN);
                     lv_obj_set_style_arc_opa(arc,LV_OPA_TRANSP,LV_PART_INDICATOR);
                     const double angle=3.141592653589793*(1+fraction);
-                    meterNeedles_[i][0]={70,70};
-                    meterNeedles_[i][1]={lv_value_precise_t(70+64*std::cos(angle)),lv_value_precise_t(70+64*std::sin(angle))};
-                    auto *line=lv_line_create(root);lv_obj_set_pos(line,8,94+int(i)*100);
+                    meterNeedles_[i][0]={50,50};
+                    meterNeedles_[i][1]={lv_value_precise_t(50+46*std::cos(angle)),lv_value_precise_t(50+46*std::sin(angle))};
+                    auto *line=lv_line_create(root);lv_obj_set_pos(line,28,116+int(i)*88);
                     lv_line_set_points(line,meterNeedles_[i],2);lv_obj_set_style_line_width(line,3,0);
                     lv_obj_set_style_line_color(line,lv_color_hex(i?0xf0b85c:0x64cfff),0);
                 } else {
@@ -676,8 +680,8 @@ void Screen::renderWidget(const Widget &w, const Snapshot &s) {
                 lv_obj_remove_style_all(bar);
                 lv_bar_set_range(bar, 0, 1000);
                 lv_bar_set_orientation(bar, LV_BAR_ORIENTATION_VERTICAL);
-                lv_obj_set_pos(bar, x + 23, 106);
-                lv_obj_set_size(bar, 24, 144);
+                lv_obj_set_pos(bar, x + 23, 137);
+                lv_obj_set_size(bar, 24, 112);
                 lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
                 lv_obj_set_style_bg_color(bar, lv_color_hex(0x182839), 0);
                 lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_INDICATOR);
@@ -692,7 +696,7 @@ void Screen::renderWidget(const Widget &w, const Snapshot &s) {
                 auto reading = std::isfinite(power) ? number(power, " W") : "-- W";
                 if (auto decimal = reading.find(".0 W"); decimal != std::string::npos)
                     reading.erase(decimal, 2);
-                auto *value = label(root, x, needleMeter ? 165+int(i)*100 : 257, needleMeter ? 140 : 70, reading, 14);
+                auto *value = label(root, x, needleMeter ? 168+int(i)*88 : 257, needleMeter ? 140 : 70, reading, 14);
                 lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_CENTER, 0);
             }
             auto *range = label(root, 8, 281, 140, (s.band.empty()?"":s.band+" ")+"0-" + std::to_string(int(meterScale)) + " W", 14);
@@ -725,6 +729,9 @@ void Screen::renderWidget(const Widget &w, const Snapshot &s) {
             lv_obj_set_pos(button, b.rect.x, b.rect.y);
             lv_obj_set_size(button, b.rect.w, b.rect.h);
             bool selected = (b.op == Op::Antenna && b.index == s.antenna) ||
+                            (b.op == Op::Bypass && s.mode == "bypass") ||
+                            (b.op == Op::Disconnect && b.input >= 0 &&
+                             unsigned(b.input) < s.routes.size() && s.routes[b.input] < 0) ||
                             (b.op == Op::Route && b.input >= 0 &&
                              unsigned(b.input) < s.routes.size() && s.routes[b.input] == b.index);
             lv_obj_set_style_bg_color(button,

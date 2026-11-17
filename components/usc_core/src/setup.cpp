@@ -127,6 +127,14 @@ bool SetupProposal::setPin(unsigned index, int gpio, const BoardProfile &board, 
         return false;
     }
     auto &w = wiring[index];
+    if (w.scope == "signal") {
+        JsonDocument locator; locator["device"]=w.owner; locator["signal"]=w.field; locator["index"]=w.index;
+        auto binding=digitalBinding(config,locator);auto selected=decodeChannel(binding);
+        if(w.gpio==gpio)return true;
+        selected.device="@gpio";selected.channel=gpio;
+        if(!assignDigital(config,binding,selected,w.field=="ptt",w.field=="inhibit",board,why))return false;
+        w.gpio=gpio;return true;
+    }
     auto used = assignedPins(config);
     if (gpio != w.gpio && used.contains(gpio)) {
         why = "pin_in_use:" + used[gpio];
@@ -385,14 +393,37 @@ SetupProposal proposeDevice(const Configuration &c, const DeviceOptions &o,
                 }
             }
         }
-        if (o.ptt)
-            b.allocate(d["ptt"].add<JsonObject>(), "PTT", PinRole::Digital, true, true);
-        if (o.inhibit) {
-            b.allocate(d["inhibit"].add<JsonObject>(), "TX INHIBIT", PinRole::Digital, false);
-            auto ch = decodeChannel(d["inhibit"][0]);
-            auto io = byId(b.p.config.hardware["io"].as<JsonArray>(), ch.device);
-            io["safe"][ch.channel] = true;
-        }
+        std::string newSignals;
+        auto signal = [&](const char *field, const char *label, std::string resource, bool input) {
+            auto binding=d[field].add<JsonObject>();
+            if(resource.empty() || resource=="gpio") {
+                b.allocate(binding,label,PinRole::Digital,input,input);
+                if(b.p.error.empty()) { auto &w=b.p.wiring.back();w.scope="signal";w.owner=b.p.id;w.field=field;w.index=0; }
+                if(!input && b.p.error.empty()) {
+                    auto ch=decodeChannel(binding);byId(b.p.config.hardware["io"].as<JsonArray>(),ch.device)["safe"][ch.channel]=true;
+                }
+                return;
+            }
+            if(resource=="relay") resource=d["outputs"][0]["device"].as<std::string>();
+            if(resource=="newpcf") {
+                if(newSignals.empty()) {
+                    newSignals=addButtonExpander(b.p.config,b.p.error);
+                    auto io=byId(b.p.config.hardware["io"].as<JsonArray>(),newSignals);
+                    b.p.wiring.push_back({"PCF8575 / I2C "+std::to_string(io["address"]|32u),"info",newSignals,"",-1,-1,PinRole::Reserved,false});
+                    b.p.wiring.push_back({"SDA","bus",io["bus"]|"panel_i2c","sda",-1,7,PinRole::SharedI2c,false});
+                    b.p.wiring.push_back({"SCL","bus",io["bus"]|"panel_i2c","scl",-1,8,PinRole::SharedI2c,false});
+                }
+                resource=newSignals;
+            }
+            auto choices=digitalChoices(b.p.config,input,{},board);
+            auto found=std::find_if(choices.begin(),choices.end(),[&](const auto &v){return v.channel.device==resource && !v.used;});
+            if(found==choices.end()){b.p.error="no_free_input_channel";return;}
+            auto ch=found->channel;ch.inverted=input;
+            if(assignDigital(b.p.config,binding,ch,input,!input,board,b.p.error))
+                b.p.wiring.push_back({label,"signal",b.p.id,field,0,-1,PinRole::Digital,true});
+        };
+        if(o.ptt)signal("ptt","PTT",o.pttIo,true);
+        if(o.inhibit)signal("inhibit","TX INHIBIT",o.inhibitIo,false);
         if (o.tci) {
             if ((!o.tciUri.starts_with("ws://") && !o.tciUri.starts_with("wss://")) ||
                 o.tciUri.size() > 256)
@@ -489,11 +520,11 @@ SetupProposal proposeRemote(const Configuration &c, const DiscoveredDevice &foun
 }
 SetupProposal proposeInputs(const Configuration &c, std::string_view target, bool buttons,
                             bool joystick, bool joystickButton, const BoardProfile &board,
-                            std::string_view buttonIo) {
+                            std::string_view buttonIo, bool encoder) {
     Builder b(c, board);
     b.p.input = true;
     b.p.id = uniqueId(c, "input");
-    if (!buttons && !joystick) {
+    if (!buttons && !joystick && !encoder) {
         b.p.error = "controls_empty";
         return std::move(b.p);
     }
@@ -506,7 +537,7 @@ SetupProposal proposeInputs(const Configuration &c, std::string_view target, boo
         return std::move(b.p);
     }
     bool rotor = std::string_view(device["kind"] | "") == "rotator";
-    if (joystick && !rotor) {
+    if ((joystick || encoder) && !rotor) {
         b.p.error = "joystick_rotator_only";
         return std::move(b.p);
     }
@@ -517,6 +548,7 @@ SetupProposal proposeInputs(const Configuration &c, std::string_view target, boo
     input["id"] = b.p.id;
     input["target"] = target;
     input["kind"] = "local";
+    if(encoder&&joystick){b.p.error="encoder_or_joystick";return std::move(b.p);}
     std::string selectedButtonIo(buttonIo);
     if (selectedButtonIo == "newpcf") {
         auto io = b.io("buttons", "pcf8575");
@@ -611,6 +643,12 @@ SetupProposal proposeInputs(const Configuration &c, std::string_view target, boo
             b.allocate(j["y"].to<JsonVariant>(), "JOYSTICK Y", PinRole::Analog, true);
         if (joystickButton)
             addButton("stop");
+    }
+    if(encoder) {
+        auto e=input["encoder"];e["axis"]=0;e["step"]=20.;e["inverted"]=false;
+        b.allocate(e["a"].to<JsonVariant>(),"ENCODER A",PinRole::Digital,true);
+        b.allocate(e["b"].to<JsonVariant>(),"ENCODER B",PinRole::Digital,true);
+        if(joystickButton)b.allocate(e["button"].to<JsonVariant>(),"ENCODER STOP / AXIS",PinRole::Digital,true,true);
     }
     return std::move(b.p);
 }

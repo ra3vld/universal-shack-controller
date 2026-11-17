@@ -14,7 +14,17 @@ HTTP JSON uses `/api/v1`. Every POST requires `X-USC-Request: 1`. When configure
 | GET `/settings-catalog` | Typed settings by device: paths, groups, EN/RU labels, types and bounds |
 | GET `/rotator/<id>/state` | Full local rotator settings, calibration/raw readings and experiment reports |
 | POST `/device-settings` | `{device,expectedRevision,changes:{"dot.path":value}}`; validate and persist settings |
-| POST `/display-settings` | `{expectedRevision,brightness}`; persist brightness 5–100 without reinstalling devices |
+| GET `/display` | Brightness settings, sensor channel, revision and `state` with brightness, automatic, optional rawAdc and fault |
+| POST `/display-settings` | `{expectedRevision,brightness}` or `{expectedRevision,automatic,manual,minimum,maximum,dark_adc,bright_adc,sensor}`; validated persistent display settings |
+| POST `/brightness` | `{brightness,expectedRevision?}`; 5–100%, persists manual brightness and disables automatic mode |
+| GET `/inputs` | Raw physical input readings and profile state |
+| POST `/input-read` | `{channel:{device,channel}}`; normalized value and rawAdc, or 503 if unavailable |
+| GET `/pinout/<driver>` | IC package and physical pin/channel map for pcf8575, pca9685, 74hc595 |
+| POST `/config/propose-inputs` | `{expectedRevision,target,encoder?,joystick?,button?}`; input profile and proposed wiring |
+| POST `/config/digital` | `{expectedRevision,config?,op?,profile?,index?,device?,signal?,binding?,target?,enabled?}`; digital-channel choices or edited draft, no apply |
+| POST `/firmware-settings` | `{expectedRevision,repository,asset}`; save the release source, empty repository permitted |
+| GET `/firmware` | P4 update state, progress, error, release metadata and ArduinoOTA window |
+| POST `/firmware` | `{action:"check"}`, `{action:"update_url",url,sha256?}`, `{action:"arm",password}` or `{action:"disarm"}`; P4 update service |
 | POST `/config/propose-device` | `{expectedRevision,options,pins?}`; validated wiring and candidate config, no apply |
 | POST `/remote` | `{device,expectedRevision?,path,method,form?}`; bounded configured-controller HTTP proxy |
 | GET `/catalog` | Widget types, dimensions, device kinds |
@@ -77,3 +87,7 @@ UDP adds top-level `key`. State is polled every 500 ms and becomes unavailable w
 ## OTA
 
 Upload the board's application BIN to `/ota` with the POST/auth headers. The handler stops controls, writes the inactive OTA partition and asks ESP-IDF to validate the image before selecting it. It restarts after success. Bootloader rollback is enabled. The startup acknowledgement checks software initialization; it does not certify motor wiring, calibration or RF switching.
+
+Examples and wiring: [inputs, integrations and updates](peripherals.md). The platform update service runs on P4; the desktop preview does not install images. Updates refuse active motion, tuning, unsafe local matrix radio evidence and unconfirmed configuration.
+
+`POST /config/digital` edits a draft `config` (active configuration by default) without saving it. `op` is `choices` (default), `expander`, `button`, `move`, `remove`, `signal` or `bind`. Locate a button with `profile` and zero-based `index`, or a signal with `device`, `signal:"ptt"|"inhibit"` and `index`. `binding:{device,channel,inverted}` selects a channel; `device:"@gpio"` and a GPIO number in `channel` creates a direct GPIO binding. `target` selects the device when adding/moving a button; `enabled` enables a signal. The response contains `config`, `choices` with `used` flags, and available `actions` with parameter counts for `target`. Apply the draft through `/config/stage` and `/config/confirm`. `/config/propose-device` accepts `options.pttIo` and `options.inhibitIo`: `gpio`, `relay`, `newpcf` or an existing expander ID.

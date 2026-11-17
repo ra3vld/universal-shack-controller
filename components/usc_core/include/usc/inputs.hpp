@@ -7,6 +7,17 @@ std::string validateInputs(const Configuration &, Resources *resources = nullptr
 std::vector<std::string> buttonActions(const Configuration &, std::string_view target);
 unsigned buttonValues(const Configuration &, std::string_view target, std::string_view action,
                       bool input = false);
+struct JoystickCalibration {
+    double minimum=0, center=.5, maximum=1;
+    bool valid() const;
+    double normalize(double) const;
+};
+class Quadrature {
+    int previous_=-1, quarters_=0;
+  public:
+    int sample(bool a,bool b);
+    void reset() { previous_=-1;quarters_=0; }
+};
 class InputManager {
     struct Button {
         Channel channel;
@@ -19,6 +30,13 @@ class InputManager {
         std::string id, target;
         std::vector<Button> buttons;
         Channel x, y;
+        Channel encoderA,encoderB,encoderButton;
+        Quadrature quadrature;
+        JoystickCalibration calibration[2];
+        bool encoder=false,encoderInverted=false,encoderDown=false,encoderRaw=false;
+        Millis encoderChanged=0;
+        unsigned encoderAxis=0;
+        double encoderStep=20;
         bool joystick = false, invertX = false, invertY = false, swap = false;
         double deadzone = .15, hysteresis = .02;
         bool axisActive[2]{}, armed = false, active = false, neutral = false;
@@ -36,5 +54,6 @@ class InputManager {
     using Read = std::function<bool(const Channel &, double &)>;
     void configure(JsonVariantConst);
     void tick(Runtime &, const Read &, Millis, bool enabled = true);
+    void state(JsonVariant) const;
 };
 } // namespace usc

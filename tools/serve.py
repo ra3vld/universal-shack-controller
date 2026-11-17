@@ -47,8 +47,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not r:self.send_error(503,'Runtime stopped');return
             data=bytes.fromhex(r['hex']) if 'hex' in r else r['body'].encode();kind='application/octet-stream' if 'hex' in r else 'application/json'
             status=r['status']
-        elif path in ('/','/app.js','/style.css','/controls.js') and method=='GET':
-            name={'/':'index.html','/app.js':'app.js','/style.css':'style.css','/controls.js':'controls.js'}[path];data=(ROOT/'web'/name).read_bytes();kind={'/':'text/html; charset=utf-8','/app.js':'text/javascript','/style.css':'text/css','/controls.js':'text/javascript'}[path];status=200
+        elif path in ('/','/app.js','/style.css','/controls.js','/peripherals.js') and method=='GET':
+            name={'/':'index.html','/app.js':'app.js','/style.css':'style.css','/controls.js':'controls.js','/peripherals.js':'peripherals.js'}[path];data=(ROOT/'web'/name).read_bytes();kind={'/':'text/html; charset=utf-8','/app.js':'text/javascript','/style.css':'text/css','/controls.js':'text/javascript','/peripherals.js':'text/javascript'}[path];status=200
         else:self.send_error(404);return
         self.send_response(status);self.send_header('Content-Type',kind);self.send_header('Content-Length',str(len(data)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(data)
     def log_message(self,*args):pass

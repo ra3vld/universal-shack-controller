@@ -32,7 +32,7 @@ python3 tools/serve.py --port 8080
 
 Open **http://127.0.0.1:8080**. The simulator uses the same device core, layout, gestures and LVGL rendering, with explicitly simulated devices. Its saved configuration is in `build-host/state`; use `--state /path/to/directory` for another station. Physical and remote bindings in the preview are validated but rendered as simulated devices; no hardware or external device is controlled.
 
-For a host build without ESP-IDF, obtain LVGL v9.6.0 separately and pass `--lvgl-dir /path/to/lvgl` to `tools/build.py --host --test`. A native C++20 compiler is required.
+For a host build without ESP-IDF, obtain LVGL v9.6.0 separately and pass `--lvgl-dir /path/to/lvgl` to `tools/build.py --host --test`. A native C++20 compiler is required. Install OpenSSL development headers and libcrypto (for example, `libssl-dev` on Debian/Ubuntu).
 
 ## Configure the board
 
@@ -51,11 +51,13 @@ The optional API token is configured as `network.password`. Enter it in the logi
 
 The wizard supports MQTT connection tests, UDP/MQTT device search, Yaesu and PWM rotators, LDG UART, relay outputs and expanders, and fixed-device buttons/joysticks. JP1 wiring and available pins are shown on the display. See [on-device setup](docs/onboarding.md).
 
+See [inputs, integrations and updates](docs/peripherals.md) for ADC automatic brightness, encoder/joystick calibration, SPP through HC-05, token Modbus/AUX, Home Assistant discovery, separate N1MM reports and URL/GitHub/ArduinoOTA updates.
+
 ## Interfaces and current coverage
 
 - Local G5500/G800 control core, motion profiles, limits, manual leases, presets, PID/autotune compatibility API and the original full circular renderer.
 - Local LDG UART protocol/controller, antenna and tuning automation, TCI telemetry, memory/full tune, bypass, modes and two antenna ports.
-- Remote G5500 HUD over UDP, UART and RS-485; legacy Remote-LDGControl over HTTP/MQTT; USC devices over UDP/MQTT.
+- Remote G5500 HUD over UDP, UART, RS-485 and token Modbus RTU; legacy Remote-LDGControl over HTTP/MQTT; USC devices over UDP/MQTT.
 - GPIO, ADC, LEDC, 74HC595, PCF8575, PCA9685, MT6701 and AS5600 drivers. Relay matrices support ordinary/latching relays, per-input inhibit, break-before-make, PTT/TCI/RF checks and frequency rules.
 - [HTTP/USC API](docs/api.md), [USB control API](docs/usb-api.md), binary OTA upload, confirmed/trial configuration, desktop simulation and English/Russian browser interface.
 

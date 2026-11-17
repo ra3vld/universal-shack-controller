@@ -17,6 +17,10 @@
 #include "esp_sntp.h"
 #include "driver/uart.h"
 #include "hud.hpp"
+#include "hud_uart_tx.hpp"
+#include "hud_uart_gate.hpp"
+#include "bluetooth.hpp"
+#include "driver/gpio.h"
 #include "mdns.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -42,6 +46,11 @@ struct SerialPeer {
     std::string id;
     uart_port_t port;
     forkrot::HudUartDecoder decoder;
+    std::unique_ptr<forkrot::HudUartTx> tx;
+    forkrot::HudUartGate gate;
+    forkrot::HudLinkConfig link;
+    int aux=-1;
+    bool readyHigh=true;
 };
 std::vector<SerialPeer> serial;
 Millis nowMs() {
@@ -63,16 +72,21 @@ void mqttEvent(void *, esp_event_base_t, int32_t id, void *value) {
     auto *e = static_cast<esp_mqtt_event_handle_t>(value);
     static std::string payload, peer;
     static int expected = 0;
+    static bool retained=false;static Millis received=0;
     if (id == MQTT_EVENT_CONNECTED) {
         std::string topic = "usc/" + node + "/in/+";
         esp_mqtt_client_subscribe(e->client, topic.c_str(), 1);
+        esp_mqtt_client_subscribe(e->client,("usc/"+node+"/ha/+/set/+").c_str(),0);
+        esp_mqtt_client_subscribe(e->client,"homeassistant/status",0);
+        esp_mqtt_client_subscribe(e->client,("homeassistant/+/usc_"+node+"/+/config").c_str(),1);
+        esp_mqtt_client_enqueue(e->client,("usc/"+node+"/availability").c_str(),"online",6,1,true,false);
         for (auto p : config.network["peers"].as<JsonArrayConst>())
             if (std::string_view(p["transport"] | "") == "ldg_mqtt") {
                 std::string t = std::string(p["baseTopic"] | "") + "/state";
                 esp_mqtt_client_subscribe(e->client, t.c_str(), 1);
             }
     }
-    if (id != MQTT_EVENT_DATA || e->retain)
+    if (id != MQTT_EVENT_DATA)
         return;
     if (e->current_data_offset == 0 && e->data_len == e->total_data_len && e->data_len >= 21 &&
         std::string_view(e->topic, e->topic_len).starts_with("g5500/hud/") &&
@@ -95,14 +109,18 @@ void mqttEvent(void *, esp_event_base_t, int32_t id, void *value) {
         if (expected > 32768)
             return;
         std::string topic(e->topic, e->topic_len), prefix = "usc/" + node + "/in/";
-        if (topic.starts_with(prefix))
+        retained=e->retain;received=nowMs();
+        if(topic=="homeassistant/status"||topic.starts_with("usc/"+node+"/ha/")||
+           (topic.starts_with("homeassistant/")&&topic.find("/usc_"+node+"/")!=topic.npos))peer="ha:"+topic;
+        else if (topic.starts_with(prefix))
             peer = topic.substr(prefix.size());
         else
             for (auto p : config.network["peers"].as<JsonArrayConst>())
                 if (topic == std::string(p["baseTopic"] | "") + "/state")
                     peer = p["id"] | "";
     }
-    if (!peer.empty()) {
+    if (!peer.empty() && !peer.starts_with("ha:")) {
+        if(retained){peer.clear();return;}
         auto p = peerConfig(peer);
         std::string t = p["transport"] | "";
         if (p.isNull() || (t != "mqtt" && t != "ldg_mqtt"))
@@ -115,7 +133,8 @@ void mqttEvent(void *, esp_event_base_t, int32_t id, void *value) {
     }
     payload.append(e->data, e->data_len);
     if (int(payload.size()) == expected) {
-        enqueue(incoming, peer, payload);
+        if(peer.starts_with("ha:")){JsonDocument d;d["payload"]=payload;d["retained"]=retained;d["received"]=received;std::string data;serializeJson(d,data);enqueue(incoming,peer,data);}
+        else enqueue(incoming, peer, payload);
         peer.clear();
     }
 }
@@ -194,7 +213,11 @@ void worker(void *buffer) {
              unsigned(uxTaskGetStackHighWaterMark(nullptr)));
     for (;;) {
         legacyPoll(bytes.get(),UdpBufferSize,[](std::string_view peer,std::string_view data){enqueue(incoming,peer,data);});
+        bluetoothPoll([](std::string_view peer,std::string_view data){enqueue(incoming,peer,data);});
         for (auto &peer : serial) {
+            size_t available=0;uart_get_tx_buffer_free_size(peer.port,&available);
+            const bool ready=peer.aux<0||bool(gpio_get_level(gpio_num_t(peer.aux)))==peer.readyHigh;
+            peer.gate.service(nowMs(),peer.link,peer.aux>=0,ready,std::min(available,size_t(256)),*peer.tx,[&](const uint8_t *data,size_t size){return size_t(std::max(0,uart_write_bytes(peer.port,data,size)));});
             uint8_t input[256], decoded[forkrot::HUD_FRAME_MAX];
             int count = uart_read_bytes(peer.port, input, sizeof input, 0);
             for (int i = 0; i < count; ++i) {
@@ -232,7 +255,14 @@ void worker(void *buffer) {
         }
         Packet *packet = nullptr;
         if (xQueueReceive(outgoing, &packet, pdMS_TO_TICKS(10)) == pdTRUE) {
+            if(packet->peer=="n1mm:report"){legacyReport(packet->data);delete packet;continue;}
+            if(bluetoothSend(packet->peer,packet->data)){delete packet;continue;}
             if (legacySend(packet->peer,packet->data)) { delete packet; continue; }
+            if(packet->peer.starts_with("ha:")) {
+                const auto topic=packet->peer.substr(3);
+                mqttPublish(topic,packet->data,1,topic.ends_with("/config")||topic.ends_with("/state"));
+                delete packet;continue;
+            }
             auto p = peerConfig(packet->peer);
             if (!p.isNull()) {
                 std::string transport = p["transport"] | "udp";
@@ -252,12 +282,8 @@ void worker(void *buffer) {
                         mqttPublish(topic, payload, 0, false);
                     }
                 } else if (transport == "uart" || transport == "rs485") {
-                    uint8_t framed[forkrot::HUD_FRAME_MAX + 16];
-                    auto count = forkrot::hudUartEncode(
-                        reinterpret_cast<const uint8_t *>(packet->data.data()), packet->data.size(),
-                        framed, sizeof framed);
-                    if (count)
-                        uart_write_bytes(uart_port_t(p["uart"].as<unsigned>()), framed, count);
+                    for(auto &link:serial)if(link.id==packet->peer)
+                        link.tx->enqueue(reinterpret_cast<const uint8_t *>(packet->data.data()),packet->data.size());
                 } else if (transport == "mqtt") {
                     if (mqttService().status().connected) {
                         std::string topic = "usc/" + packet->peer + "/in/" + node;
@@ -355,8 +381,8 @@ bool networkStart(const Configuration &c) {
         uart_config_t uart{};
         uart.baud_rate = p["baud"] | 115200u;
         uart.data_bits = UART_DATA_8_BITS;
-        uart.stop_bits = UART_STOP_BITS_1;
-        uart.parity = UART_PARITY_DISABLE;
+        uart.stop_bits = (p["stopBits"]|1u)==2?UART_STOP_BITS_2:UART_STOP_BITS_1;
+        const unsigned parity=p["parity"]|0u;uart.parity=parity==1?UART_PARITY_EVEN:parity==2?UART_PARITY_ODD:UART_PARITY_DISABLE;
         uart.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
         uart.source_clk = UART_SCLK_DEFAULT;
         if (uart_param_config(port, &uart) != ESP_OK ||
@@ -367,9 +393,13 @@ bool networkStart(const Configuration &c) {
             return false;
         if (transport == "rs485" && uart_set_mode(port, UART_MODE_RS485_HALF_DUPLEX) != ESP_OK)
             return false;
-        serial.push_back({p["id"] | "", port, {}});
+        SerialPeer link;link.id=p["id"]|"";link.port=port;link.tx=std::make_unique<forkrot::HudUartTx>();
+        link.aux=p["aux"]|-1;link.readyHigh=p["readyHigh"]|true;link.link.baud=p["baud"]|115200u;link.link.intervalMs=p["intervalMs"]|100u;link.link.frameBits=9+(parity!=0)+(p["stopBits"]|1u);
+        link.tx->setPaced(link.aux>=0||link.link.paced());
+        if(link.aux>=0)gpio_set_direction(gpio_num_t(link.aux),GPIO_MODE_INPUT);
+        serial.push_back(std::move(link));
     }
-    if (!legacyStart(config)) return false;
+    if (!legacyStart(config) || !bluetoothStart(config)) return false;
     if (!setupNetworkStart(config, mqttEvent))
         return false;
     std::string tciUri = config.network["tciUri"] | "";

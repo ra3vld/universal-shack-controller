@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "usc/setup_view.hpp"
+#include "usc/pinout.hpp"
 #include "usc/native_form.hpp"
 #include "usc/inputs.hpp"
 #include <algorithm>
 LV_FONT_DECLARE(panel_font_28)
+LV_FONT_DECLARE(panel_font_14)
 namespace usc {
 namespace {
 unsigned channelCount(JsonVariantConst value, std::string_view id, unsigned channel) {
@@ -162,6 +164,18 @@ void SetupView::buildParametersPage() {
                       [this](bool value) { options_.ptt = value; });
         binarySwitch(content, y, "TX inhibit", options_.inhibit, tr("Нет", "None"), tr("Подключить", "Connected"),
                       [this](bool value) { options_.inhibit = value; });
+        auto source=[&](const char *name,std::string &selected) {
+            choice(content,y,std::string(name)+": GPIO",selected.empty(),[&selected]{selected.clear();});
+            if(options_.backend==SetupBackend::Pcf8575)
+                choice(content,y,std::string(name)+tr(": расширитель реле",": relay expander"),selected=="relay",[&selected]{selected="relay";});
+            for(auto io:coordinator_.draft().hardware["io"].as<JsonArrayConst>())if(std::string_view(io["driver"]|"")=="pcf8575") {
+                const std::string id=io["id"]|"";
+                choice(content,y,std::string(name)+": "+id,selected==id,[&selected,id]{selected=id;});
+            }
+            choice(content,y,std::string(name)+tr(": новый PCF8575",": new PCF8575"),selected=="newpcf",[&selected]{selected="newpcf";});
+        };
+        if(options_.ptt)source("PTT",options_.pttIo);
+        if(options_.inhibit)source("TX inhibit",options_.inhibitIo);
         binarySwitch(content, y, "TCI", options_.tci, tr("Нет", "None"), tr("Подключить", "Connected"),
                       [this](bool value) { options_.tci = value; });
         if (options_.tci)
@@ -241,9 +255,39 @@ void SetupView::buildRemotePage() {
     footer(74, tr("Назад", "Back"), 73, tr("Добавить", "Add"));
 }
 
+bool SetupView::expanderDiagram(lv_obj_t *parent,int x,int y,JsonVariantConst io,unsigned channel) {
+    const auto chip=chipPinout(io["driver"]|"",channel/8);
+    if(chip.pins.empty())return false;
+    const unsigned half=chip.pins.size()/2;
+    label(parent,x,y,334,chip.name,22,accent);
+    label(parent,x,y+27,334,chip.package+tr(" / вид сверху"," / top view"),14,muted);
+    auto *body=box(parent,x+106,y+55,116,half*18+8);
+    auto *dot=box(body,7,7,7,7);lv_obj_set_style_bg_color(dot,lv_color_hex(0xe4edf6),0);
+    label(body,7,half*9,102,chip.name.substr(0,8),14,muted);
+    for(unsigned row=0;row<half;++row)for(unsigned side=0;side<2;++side) {
+        const auto &pin=chip.pins[side?chip.pins.size()-1-row:row];
+        const bool selected=pin.channel==int(channel);
+        const int px=x+(side?222:80),py=y+59+row*18;
+        auto *pad=box(parent,px,py,26,15);
+        lv_obj_set_style_bg_color(pad,lv_color_hex(selected?0x63dfb5:0x526775),0);
+        auto *caption=label(parent,x+(side?252:0),py-2,side?106:80,std::to_string(pin.number)+" "+pin.label,14,
+              selected?0x63dfb5:0xe4edf6);
+        lv_obj_set_style_text_font(caption,&panel_font_14,0);lv_label_set_long_mode(caption,LV_LABEL_LONG_MODE_CLIP);
+        const auto &config=page_==Page::DigitalPicker?digitalConfig():proposal_.config;
+        const bool occupied=pin.channel>=0 && digitalUsers(config,{io["id"]|"",unsigned(pin.channel),false})>0;
+        if(occupied && !selected) {lv_obj_set_style_opa(pad,LV_OPA_30,0);lv_obj_set_style_opa(caption,LV_OPA_30,0);}
+        if(selected) {lv_obj_set_style_border_width(pad,2,0);lv_obj_set_style_border_color(pad,lv_color_hex(0xc5fff0),0);}
+    }
+    for(const auto &pin:chip.pins)if(pin.channel==int(channel))
+        label(parent,x,y+half*18+69,334,"CH "+std::to_string(channel)+" -> "+pin.label+" / "+std::to_string(pin.number),18,accent);
+    return true;
+}
 void SetupView::buildPinoutPage() {
     title(tr("Подключение / логика 3.3В", "Wiring / 3.3V logic"));
-    connector();
+    auto binding=channelBinding();JsonVariantConst descriptor;
+    for(auto io:proposal_.config.hardware["io"].as<JsonArrayConst>())
+        if(std::string_view(io["id"]|"")==std::string_view(binding["device"]|""))descriptor=io;
+    if(!expanderDiagram(root_,442,74,descriptor,binding["channel"]|0u))connector();
     auto *content = box(root_, 24, 80, 400, 268);
     lv_obj_set_scrollable(content, true);
     lv_obj_set_scroll_dir(content, LV_DIR_VER);
@@ -313,6 +357,8 @@ void SetupView::buildChannelPickerPage() {
             descriptor = d;
             count = d["channels"] | 16u;
         }
+    const bool diagram=expanderDiagram(root_,442,74,descriptor,old);
+    if(diagram)lv_obj_set_width(content,390);
     int y = 12;
     for (unsigned ch = 0; ch < count; ++ch) {
         bool capability =
@@ -320,7 +366,7 @@ void SetupView::buildChannelPickerPage() {
         unsigned users = channelCount(proposal_.config.devices, io, ch) +
                          channelCount(proposal_.config.controls, io, ch);
         bool busy = !capability || (ch != old && users > 0);
-        auto *o = button(content, 12, y, 728, 46,
+        auto *o = button(content, 12, y, diagram?366:728, 46,
                          io + " / " + std::to_string(ch) + (busy ? tr(" / занят", " / used") : ""),
                          10000 + ch, ch == old);
         if (busy)
@@ -368,8 +414,10 @@ void SetupView::buildInputOptionsPage() {
     for (auto d : coordinator_.draft().devices.as<JsonArrayConst>())
         if (inputTarget_ == (d["id"] | "")) rotor = std::string_view(d["kind"] | "") == "rotator";
     binarySwitch(content, y, tr("Джойстик", "Joystick"), joystick_, tr("Нет", "No"), tr("Да", "Yes"),
-                  [this](bool value) { joystick_ = value; }, rotor);
-    binarySwitch(content, y, tr("Кнопка джойстика STOP", "Joystick STOP button"), joystickButton_,
+                  [this](bool value) { joystick_ = value;if(value)encoder_=false; }, rotor);
+    binarySwitch(content,y,tr("Энкодер вместо джойстика","Encoder instead of joystick"),encoder_,tr("Нет","No"),tr("Да","Yes"),
+                  [this](bool value){encoder_=value;if(value)joystick_=false;},rotor);
+    binarySwitch(content, y, (encoder_?tr("Кнопка STOP / ось", "STOP / axis button"):tr("Кнопка джойстика STOP", "Joystick STOP button")), joystickButton_,
                   tr("Нет", "No"), tr("Да", "Yes"), [this](bool value) { joystickButton_ = value; });
     choice(content, y, tr("Входы кнопок: GPIO", "Button inputs: GPIO"), buttonIo_.empty(),
            [this] { buttonIo_.clear(); });

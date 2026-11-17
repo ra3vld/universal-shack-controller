@@ -36,7 +36,8 @@ class SetupView {
         Restart,
         Conflict,
         Faults, EditDevices, SettingsGroups, SettingsFields, SettingChoices,
-        LayoutList, WidgetEdit, WidgetAddDevice, WidgetAddType, WidgetSmallOptions, DisplayOptions
+        LayoutList, WidgetEdit, WidgetAddDevice, WidgetAddType, WidgetSmallOptions, DisplayOptions, InputProfiles, InputCalibration,
+        ButtonTarget, ButtonEdit, DigitalPicker, SignalBindings, ExpanderAddress
     };
 
   private:
@@ -47,7 +48,18 @@ class SetupView {
     const BoardProfile &board_;
     Page page_ = Page::Hidden, keyboardBack_ = Page::Menu, pinBack_ = Page::Parameters;
     bool dirty_ = true, ru_ = true, down_ = false, pendingRelease_ = false, showSecret_ = false;
-    bool buttons_ = true, joystick_ = false, joystickButton_ = false, testingMqtt_ = false;
+    bool buttons_ = true, joystick_ = false, encoder_ = false, joystickButton_ = false, testingMqtt_ = false;
+    JsonDocument editDisplay_;
+    unsigned editInput_=0;
+    unsigned editButton_=0;
+    bool moveButton_=false;
+    JsonDocument digitalLocator_;
+    Page digitalBack_=Page::InputProfiles;
+    Page addressBack_=Page::InputProfiles;
+    std::string editIo_;
+    void openDigital(JsonVariantConst, Page);
+    Configuration &digitalConfig();
+    void buildDigitalEditor();
     Point point_;
     Millis now_ = 0, lastInput_ = 0, mqttAt_ = 0;
     MqttSettings mqttSettings_;
@@ -98,6 +110,7 @@ class SetupView {
     void buildSearchPage();
     void buildRemotePage();
     void buildPinoutPage();
+    bool expanderDiagram(lv_obj_t *, int, int, JsonVariantConst, unsigned);
     void buildPinPickerPage();
     void buildChannelPickerPage();
     void buildAddedPage();
