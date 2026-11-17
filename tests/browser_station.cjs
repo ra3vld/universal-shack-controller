@@ -22,7 +22,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   await rotor.getByRole('button',{name:'STOP',exact:true}).click();
   await rotor.locator('h2').click();await page.keyboard.down('ArrowLeft');await page.waitForTimeout(200);await page.keyboard.up('ArrowLeft');await page.waitForTimeout(200);
   assert(sent.some(c=>c.op==='jog'&&c.a===-1&&c.b===0));
-  const hold=rotor.getByRole('button',{name:'EL +',exact:true}),hb=await hold.boundingBox();
+  const hold=rotor.getByRole('button',{name:'Elevation up',exact:true});await hold.scrollIntoViewIfNeeded();const hb=await hold.boundingBox();
   await page.mouse.move(hb.x+hb.width/2,hb.y+hb.height/2);await page.mouse.down();await page.waitForTimeout(280);await page.mouse.up();await page.waitForTimeout(160);
   assert(sent.filter(c=>c.op==='jog').length>=3);assert(sent.some(c=>c.op==='release'));assert.equal((await api('state')).devices.find(d=>d.id==='rotor').busy,false);
   await tuner.getByRole('button',{name:'ANT 2',exact:true}).click();

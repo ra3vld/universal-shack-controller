@@ -15,7 +15,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   let slowState=true,slowAck=false,offline=false;const delayed=[];
   await page.route('**/api/v1/state',async route=>{if(offline)return route.abort();if(slowState)await new Promise(r=>setTimeout(r,80));await route.continue();});
   await page.route('**/api/v1/command',async route=>{if(offline)return route.abort();if(!slowAck||route.request().postDataJSON().op!=='jog')return route.continue();delayed.push(Date.now());const response=await route.fetch();await new Promise(r=>setTimeout(r,650));await route.fulfill({response});});
-  const hold=page.locator('[data-device="rotor"]').getByRole('button',{name:'AZ +',exact:true});await hold.scrollIntoViewIfNeeded();const box=await hold.boundingBox();
+  const hold=page.locator('[data-device="rotor"]').getByRole('button',{name:'Azimuth right',exact:true});await hold.scrollIntoViewIfNeeded();const box=await hold.boundingBox();
   await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();
   try{for(let i=0;i<6;i++){await page.waitForTimeout(500);if(i>=2)assert((await api('state')).devices.find(d=>d.id==='rotor').busy,'held motion continues beyond one second');}}finally{await page.mouse.up();}
   await page.waitForTimeout(300);assert(!(await api('state')).devices.find(d=>d.id==='rotor').busy);

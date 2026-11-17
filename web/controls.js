@@ -45,7 +45,7 @@ export function createStationUi({api,command,getConfig,getState,getStateAge=()=>
  document.addEventListener('keyup',e=>{if(!keys.delete(e.key))return;e.preventDefault();const v=keyboardAxes();if(keys.size&&jog?.device===keyboardDevice){jog.az=v.az;jog.el=getState().devices.find(d=>d.id===keyboardDevice)?.capabilities.el?v.el:0;}else stopJog();});
  window.addEventListener('blur',()=>keys.clear());document.addEventListener('visibilitychange',()=>{if(document.hidden)keys.clear();});
  window.addEventListener('pointerup',stopJog);window.addEventListener('pointercancel',stopJog);
- function hold(parent,label,id,az,elValue){const b=el('button','hold',label);b.type='button';b.onpointerdown=e=>{e.preventDefault();b.setPointerCapture(e.pointerId);startJog(id,az,elValue);};b.onlostpointercapture=stopJog;parent.append(b);return b;}
+ function hold(parent,label,id,az,elValue,description){const b=el('button','hold',label);b.type='button';if(description){b.setAttribute('aria-label',description);b.title=description;}b.onpointerdown=e=>{e.preventDefault();b.setPointerCapture(e.pointerId);startJog(id,az,elValue);};b.onlostpointercapture=stopJog;parent.append(b);return b;}
  function shown(d){
   const now=getState().now;let f=filters.get(d.id);
   if(!f||f.epoch!==d.epoch){f={epoch:d.epoch,at:now,stopped:now,az:d.az,el:d.el,moving:d.busy};filters.set(d.id,f);}
@@ -165,6 +165,69 @@ export function createStationUi({api,command,getConfig,getState,getStateAge=()=>
   }
  }
  function faults(){const {body}=openDialog(text('All faults','Все ошибки'));const s=getState();const all=[s.fault,...s.devices.flatMap(d=>[d.fault&&`${d.label}: ${d.fault}`,!d.connected&&`${d.label}: ${text('offline','нет связи')}`])].filter(Boolean);for(const e of all)body.append(el('p','fault',e));if(!all.length)body.append(el('p','',text('No faults','Ошибок нет')));}
+ function axisDiagram(axis){
+  const svg=(tag,attrs={})=>{const node=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [key,value]of Object.entries(attrs))node.setAttribute(key,value);return node;};
+  const figure=el('figure','rotator-gauge'),caption=el('figcaption','',axis.toUpperCase()),dial=el('button','position-diagram'+(axis==='az'?' web-dial':''));
+  dial.type='button';dial.dataset.axis=axis;dial.setAttribute('aria-label',axis==='az'?text('Set azimuth','Задать азимут'):text('Set elevation','Задать элевацию'));
+  dial.title=axis==='az'?text('Click a direction to move the antenna','Нажмите направление для движения антенны'):text('Click an elevation to move the antenna','Нажмите угол для движения антенны');
+  const drawing=svg('svg',{viewBox:'0 0 240 240','aria-hidden':'true'}),cy=axis==='az'?120:160;
+  const tick=(label,x,y)=>{const t=svg('text',{x,y,'text-anchor':'middle','dominant-baseline':'middle'});t.textContent=label;drawing.append(t);};
+  if(axis==='az'){
+   drawing.append(svg('circle',{cx:120,cy,r:86,class:'gauge-track'}));
+   for(const [label,x,y]of [[text('N','С'),120,19],[text('E','В'),222,120],[text('S','Ю'),120,223],[text('W','З'),18,120]])tick(label,x,y);
+   for(let angle=0;angle<360;angle+=30){const r=angle*Math.PI/180;drawing.append(svg('line',{x1:120+80*Math.sin(r),y1:120-80*Math.cos(r),x2:120+87*Math.sin(r),y2:120-87*Math.cos(r),class:'gauge-tick'}));}
+  }else{
+   drawing.append(svg('path',{d:'M 34 160 A 86 86 0 0 1 206 160',class:'gauge-track'}));
+   drawing.append(svg('line',{x1:30,y1:160,x2:210,y2:160,class:'gauge-baseline'}));
+   for(let angle=0;angle<=180;angle+=30){const r=angle*Math.PI/180;drawing.append(svg('line',{x1:120+80*Math.cos(r),y1:160-80*Math.sin(r),x2:120+87*Math.cos(r),y2:160-87*Math.sin(r),class:'gauge-tick'}));}
+   tick('0°',224,164);tick('90°',120,52);tick('180°',18,164);
+  }
+  const current=svg('g',{class:'gauge-current'}),target=svg('g',{class:'gauge-target',hidden:''});
+  current.append(svg('line',axis==='az'?{x1:120,y1:cy,x2:120,y2:cy-68}:{x1:120,y1:cy,x2:188,y2:cy}));
+  current.append(svg('path',{d:axis==='az'?'M 120 42 L 114 55 L 126 55 Z':'M 198 160 L 185 154 L 185 166 Z'}));
+  target.append(svg('path',{d:'M 0 -7 L 7 0 L 0 7 L -7 0 Z'}));
+  drawing.append(current,svg('circle',{cx:120,cy,r:4,class:'gauge-hub'}),target);
+  dial.append(drawing);const range=el('div','gauge-range');figure.append(caption,dial,range);
+  return {figure,dial,current,target,range,axis,cy};
+ }
+ function updateDiagram(g,d,value){
+  const axis=g.axis,min=d[axis==='az'?'minimumAz':'minimumEl'],max=d[axis==='az'?'maximumAz':'maximumEl'];
+  g.dial.disabled=!d.connected||getStateAge()>500||d.ageMs>1000||![value,min,max].every(Number.isFinite)||min>=max;
+  g.current.toggleAttribute('hidden',!Number.isFinite(value));
+  if(Number.isFinite(value))g.current.setAttribute('transform','rotate('+(axis==='az'?value:-value)+' 120 '+g.cy+')');
+  g.range.textContent=number(min)+'–'+number(max)+'°';
+  const target=d[axis==='az'?'targetAz':'targetEl'],pending=d[axis==='az'?'pendingAz':'pendingEl'];
+  g.target.toggleAttribute('hidden',g.dial.disabled||!Number.isFinite(target));g.target.classList.toggle('pending',!!pending);
+  if(Number.isFinite(target)){
+   const r=target*Math.PI/180,x=120+86*(axis==='az'?Math.sin(r):Math.cos(r)),y=g.cy-86*(axis==='az'?Math.cos(r):Math.sin(r));
+   g.target.setAttribute('transform','translate('+x+' '+y+')');g.target.dataset.value=String(target);
+  }else delete g.target.dataset.value;
+ }
+ async function diagramTarget(c,axis,e){
+  if(c.diagrams[axis].dial.disabled||e.button>0)return;
+  const d=getState().devices.find(d=>d.id===c.w.device);if(!d?.connected||getStateAge()>500||d.ageMs>1000)return;
+  const min=d[axis==='az'?'minimumAz':'minimumEl'],max=d[axis==='az'?'maximumAz':'maximumEl'];
+  if(![min,max,d.az,...(d.capabilities.el?[d.el]:[])].every(Number.isFinite))return;
+  let value;
+  if(e.detail===0){if(c[axis].value==='')return;value=Number(c[axis].value);}
+  else{
+   const b=c.diagrams[axis].dial.getBoundingClientRect(),x=(e.clientX-b.x)*240/b.width-120,y=(e.clientY-b.y)*240/b.height-(axis==='az'?120:160),radius=Math.hypot(x,y);
+   if(radius<12||radius>112||(axis==='el'&&y>1))return;
+   value=axis==='az'?(Math.atan2(x,-y)*180/Math.PI+360)%360:Math.atan2(-y,x)*180/Math.PI;
+   if(axis==='az'){
+    const first=Math.ceil((min-value)/360),last=Math.floor((max-value)/360);
+    const turn=Math.round((d.az-value)/360);
+    value+=360*(first<=last?Math.max(first,Math.min(last,turn)):turn);
+   }
+  }
+  if(!Number.isFinite(value))return;
+  value=Math.max(min,Math.min(max,Math.round(value*10)/10));
+  // Preserve the other axis's accepted destination, never an unsent form draft.
+  // Сохраняем принятую цель другой оси, а не несохранённое значение формы.
+  const a=axis==='az'?value:d.busy&&!d.pendingAz&&Number.isFinite(d.targetAz)?d.targetAz:d.az;
+  const b=!d.capabilities.el?0:axis==='el'?value:d.busy&&!d.pendingEl&&Number.isFinite(d.targetEl)?d.targetEl:d.el;
+  stopJog();keys.clear();await command(d.id,'target',{a,b,external:false});
+ }
  function makeCard(w,d){const card=el('article','card web-widget '+(w.size||'full'));card.dataset.device=d.id;card.dataset.kind=d.kind;card.dataset.widget=w.id;card.tabIndex=0;card.setAttribute('aria-label',d.label);const c={card,w,buttons:[]};
   const head=el('div','section-title');c.title=el('h2');head.append(c.title);button(head,'⚙',()=>settings(d.id));card.append(head);c.status=el('div','badge');card.append(c.status);c.reading=el('div','reading');card.append(c.reading);
   const controls=el('div','widget-controls');card.append(controls);c.controls=controls;
@@ -179,12 +242,20 @@ export function createStationUi({api,command,getConfig,getState,getStateAge=()=>
   if(w.type==='status'){button(controls,text('Details','Подробнее'),faults);return c;}
   if(w.type==='button'){cmd(w.parameter||actionTitle(w.action,w.index||0),w.action,{index:w.index||0,input:w.input||0});return c;}
   if(d.kind==='rotator'){
-   c.dial=el('div','web-dial');c.needle=el('div','needle');c.dial.append(c.needle);c.dial.setAttribute('aria-label',text('Azimuth dial','Шкала азимута'));card.insertBefore(c.dial,c.reading);
-   c.dial.onpointerdown=e=>{const r=c.dial.getBoundingClientRect(),angle=(Math.atan2(e.clientX-r.x-r.width/2,-(e.clientY-r.y-r.height/2))*180/Math.PI+360)%360;command(d.id,'target',{a:Math.max(d.minimumAz,Math.min(d.maximumAz,angle)),b:getState().devices.find(x=>x.id===d.id)?.el??0}).catch(e=>notice(e.message,true));};
+   const position=el('div','rotator-position'+(!d.capabilities.el?' single-axis':''));c.diagrams={};
+   for(const axis of d.capabilities.el?['az','el']:['az']){const g=axisDiagram(axis);c.diagrams[axis]=g;g.dial.onclick=e=>diagramTarget(c,axis,e).catch(e=>notice(e.message,true));position.append(g.figure);}
+   card.insertBefore(position,c.reading);c.targetReading=el('div','rotator-target');card.insertBefore(c.targetReading,controls);
+   const legend=el('div','gauge-legend');legend.append(el('span','current-key',text('Arrow: position','Стрелка: положение')),el('span','target-key',text('Diamond: target','Ромб: цель')));card.insertBefore(legend,controls);
    const targets=el('div','pair');c.az=input(targets,'AZ','number',d.targetAz??d.az??0);c.el=input(targets,'EL','number',d.targetEl??d.el??0);for(const i of [c.az,c.el])i.oninput=()=>i.dataset.dirty='1';controls.append(targets);
-   cmd(text('Go to target','К цели'),'target',()=>({a:Number(c.az.value),b:Number(c.el.value)}));cmd('STOP','stop',{},'danger');c.confirm=cmd(text('Confirm','Подтвердить'),'confirm');
+   c.el.parentElement.hidden=!d.capabilities.el;if(!d.capabilities.el)c.az.parentElement.style.gridColumn='1 / -1';
+   cmd(text('Go to target','К цели'),'target',()=>({a:Number(c.az.value),b:d.capabilities.el?Number(c.el.value):0}));const stop=cmd('STOP','stop',{},'danger axis-stop');c.confirm=cmd(text('Confirm','Подтвердить'),'confirm');
    cmd(text('Manual','Ручной'),'mode',{index:0});cmd(text('Auto','Авто'),'mode',{index:1});cmd(text('Auto 1 hour','Авто 1 час'),'mode',{index:2});
-   const held=el('div','manual-controls');hold(held,'AZ −',d.id,-1,0);hold(held,'AZ +',d.id,1,0);if(d.capabilities.el){hold(held,'EL −',d.id,0,-1);hold(held,'EL +',d.id,0,1);}controls.append(held);
+   const held=el('div','manual-controls'+(!d.capabilities.el?' single-axis':''));
+   for(const [direction,glyph,a,b,description]of [
+    ['up','↑',0,1,text('Elevation up','Элевация вверх')],['left','←',-1,0,text('Azimuth left','Азимут влево')],
+    ['right','→',1,0,text('Azimuth right','Азимут вправо')],['down','↓',0,-1,text('Elevation down','Элевация вниз')]
+   ]){if(b&&!d.capabilities.el)continue;const button=hold(held,glyph,d.id,a,b,description);button.dataset.direction=direction;c.buttons.push({b:button,op:'jog'});}
+   held.append(stop);controls.append(held);
    c.swipe=el('div','swipe-pad',text('Drag for speed · release to stop','Тяните для скорости · отпустите для остановки'));let origin;
    c.swipe.onpointerdown=e=>{origin={x:e.clientX,y:e.clientY};c.swipe.setPointerCapture(e.pointerId);startJog(d.id,0,0,true);};
    c.swipe.onpointermove=e=>{if(origin&&jog?.device===d.id){jog.az=Math.max(-1,Math.min(1,(e.clientX-origin.x)/100));jog.el=d.capabilities.el?Math.max(-1,Math.min(1,(origin.y-e.clientY)/100)):0;}};
@@ -209,9 +280,16 @@ export function createStationUi({api,command,getConfig,getState,getStateAge=()=>
    if(!c){c=makeCard(w,d);c.signature=signature;cache.set(w.id,c);root.append(c.card);}
    c.title.textContent=d.label;c.status.textContent=[d.simulated?'SIM':'',d.connected?d.mode:text('Offline','Нет связи'),d.band,d.frequencyHz?number(d.frequencyHz/1e6)+' MHz':'',d.busy?'BUSY':'',d.fault].filter(Boolean).join(' · ');
    const s=d.kind==='rotator'?shown(d):d;c.reading.classList.toggle('high-swr',d.kind==='tuner'&&d.swr>2);c.reading.classList.toggle('raised-swr',d.kind==='tuner'&&d.swr>1.5&&d.swr<=2);
-   c.reading.textContent=w.type==='value'?(w.parameter==='route'?(d.routes[w.index||0]<0?'GND':'ANT '+(d.routes[w.index||0]+1)):w.parameter.toUpperCase()+' '+number(d[w.parameter])):d.kind==='rotator'?`AZ ${number(s.az)}° / EL ${number(s.el)}°`:d.kind==='tuner'?`SWR ${number(d.swr)}`:d.routes.map(r=>r<0?'GND':'ANT '+(r+1)).join(' / ');
+   c.reading.textContent=w.type==='value'?(w.parameter==='route'?(d.routes[w.index||0]<0?'GND':'ANT '+(d.routes[w.index||0]+1)):w.parameter.toUpperCase()+' '+number(d[w.parameter])):d.kind==='rotator'?'AZ '+number(s.az)+'°'+(d.capabilities.el?' / EL '+number(s.el)+'°':''):d.kind==='tuner'?`SWR ${number(d.swr)}`:d.routes.map(r=>r<0?'GND':'ANT '+(r+1)).join(' / ');
    for(const {b,op,index,input}of c.buttons){b.disabled=!d.connected&&op!=='stop';const selected=op==='antenna'&&d.antenna===index||op==='route'&&d.routes[input]===index||op==='disconnect'&&d.routes[input]<0||op==='bypass'&&d.mode==='bypass';b.classList.toggle('selected',selected);b.setAttribute('aria-pressed',String(selected));}
-   if(c.az){for(const [i,n]of[[c.az,d.targetAz??d.az],[c.el,d.targetEl??d.el]])if(!i.dataset.dirty&&document.activeElement!==i)i.value=n??0;c.confirm.hidden=!(d.pendingAz||d.pendingEl);c.needle.style.transform=`rotate(${s.az||0}deg)`;}
+   if(c.az){
+    for(const [i,n]of[[c.az,d.targetAz??d.az],[c.el,d.targetEl??d.el]])if(!i.dataset.dirty&&document.activeElement!==i)i.value=n??'';
+    c.confirm.hidden=!(d.pendingAz||d.pendingEl);
+    for(const [axis,g]of Object.entries(c.diagrams))updateDiagram(g,d,s[axis]);
+    const targets=(d.capabilities.el?['az','el']:['az']).filter(axis=>Number.isFinite(d[axis==='az'?'targetAz':'targetEl']));
+    c.targetReading.hidden=!d.connected||!targets.length;
+    c.targetReading.textContent=(d.pendingAz||d.pendingEl?text('Awaiting confirmation: ','Ожидает подтверждения: '):text('Target: ','Цель: '))+targets.map(axis=>axis.toUpperCase()+' '+number(d[axis==='az'?'targetAz':'targetEl'])+'°').join(' / ');
+   }
    if(c.bars){const cfg=config.devices.find(x=>x.id===d.id),scale=cfg.meterScale||1000;c.meters.classList.toggle('needle-style',cfg.meterStyle==='needle');for(const {key,bar,value}of c.bars){const n=Math.max(0,d[key]||0),fraction=cfg.meterLog?Math.log1p(n)/Math.log1p(scale):n/scale;bar.style.height=Math.min(100,fraction*100)+'%';value.textContent=number(d[key])+' W';}}
   }
   for(const [id,c]of cache)if(!ids.has(id)){c.card.remove();cache.delete(id);}
