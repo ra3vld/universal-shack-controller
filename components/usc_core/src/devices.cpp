@@ -225,11 +225,17 @@ void Rotator::shutdown(Millis now) {
     if (io_)
         io_->stop();
 }
-ldg::Id LdgTuner::token(uint64_t n) {
-    ldg::Id t{};
+tuner::Id LdgTuner::token(uint64_t n) {
+    tuner::Id t{};
     for (unsigned i = 0; i < 8; ++i)
         t[i] = uint8_t(n >> (8 * i));
     return t;
+}
+tuner::Id LdgTuner::requestId(std::string_view request) {
+    uint64_t hash = 1469598103934665603ull;
+    for (auto byte : request)
+        hash = (hash ^ uint8_t(byte)) * 1099511628211ull;
+    return token(hash);
 }
 LdgTuner::LdgTuner(DeviceId id, std::string label, uint64_t epoch, TunerIo &io)
     : id_(std::move(id)), label_(std::move(label)), epoch_(epoch),
@@ -242,111 +248,100 @@ LdgTuner::LdgTuner(DeviceId id, std::string label, uint64_t epoch, TunerIo &io)
             token(epoch), operations_),
       io_(io) {}
 Snapshot LdgTuner::snapshot(Millis now) const {
-    auto state = core_.state(now);
+    const auto state = backend_.snapshot(now);
+    const auto capabilities = backend_.capabilities();
+    const auto ldgState = core_.state(now);
     Snapshot s;
     s.id = id_;
     s.label = label_;
     s.kind = Kind::Tuner;
     s.epoch = epoch_;
-    s.sequence = core_.sequence();
-    s.connected = state.meterAgeMs < 3000;
-    s.busy = core_.busy();
+    s.sequence = state.sequence;
+    s.connected = state.connected;
+    s.busy = state.busy;
     s.ageMs = state.meterAgeMs;
     s.sampledAt = now - s.ageMs;
-    s.capabilities.memoryTune = s.capabilities.fullTune = s.capabilities.bypass =
-        s.capabilities.autoMode = s.capabilities.controlledMode = s.capabilities.rf = true;
-    s.capabilities.ports = 2;
-    s.band=ldg::bandName(ldg::lastKnownBand(state));
-    s.frequencyHz=state.radio.frequencyValid?state.radio.txFrequencyHz:0;
-    s.txKnown=state.radio.connection==ldg::RadioConnection::Ready && state.radio.rxKnown && state.radio.tuneKnown && state.radio.ageMs<=ldg::RadioState::LivenessMs;
-    s.txActive=state.radio.transmitting || state.radio.tuning;
-    if (state.meterValid) {
-        s.forward = state.meter.forward_power_watts;
-        s.reflected = state.meter.reflected_power_watts;
-        s.swr = state.meter.swr;
+    s.capabilities.memoryTune = capabilities.memoryTune;
+    s.capabilities.fullTune = capabilities.fullTune;
+    s.capabilities.bypass = capabilities.toggleBypass;
+    s.capabilities.autoMode = capabilities.autoMode;
+    s.capabilities.controlledMode = capabilities.controlledMode;
+    s.capabilities.rf = capabilities.rfMeter;
+    s.capabilities.ports = capabilities.antennaPorts;
+    s.band = ldg::bandName(ldg::lastKnownBand(ldgState));
+    const auto &radio = ldgState.radio;
+    s.frequencyHz = radio.frequencyValid ? radio.txFrequencyHz : 0;
+    s.txKnown = radio.connection == ldg::RadioConnection::Ready && radio.rxKnown && radio.tuneKnown &&
+                radio.ageMs <= ldg::RadioState::LivenessMs;
+    s.txActive = radio.transmitting || radio.tuning;
+    if (state.meter) {
+        s.forward = state.meter->forwardWatts;
+        s.reflected = state.meter->reflectedWatts;
+        s.swr = state.meter->swr;
     }
-    s.antenna = state.antenna == ANT_UNKNOWN ? -1 : int(state.antenna) - 1;
-    auto mode = state.mode==MODE_BYPASS?MODE_BYPASS:ldg::operatingMode(state);
-    s.mode = mode == MODE_AUTO         ? "auto"
-             : mode == MODE_MANUAL     ? "manual"
-             : mode == MODE_CONTROLLED ? "controlled"
-             : mode == MODE_BYPASS     ? "bypass"
-                                       : "unknown";
+    s.antenna = state.antenna ? int(*state.antenna) : -1;
+    switch (state.mode) {
+    case tuner::Mode::Auto: s.mode = "auto"; break;
+    case tuner::Mode::Manual: s.mode = "manual"; break;
+    case tuner::Mode::Controlled: s.mode = "controlled"; break;
+    case tuner::Mode::Bypass: s.mode = "bypass"; break;
+    case tuner::Mode::Unknown: s.mode = "unknown"; break;
+    }
     s.evidence = Evidence::Acknowledged;
     return s;
 }
 Reply LdgTuner::command(const Command &c, Millis now) {
-    uint8_t cmd = 0;
+    using tuner::Action;
+    using tuner::Status;
+    tuner::Request request{requestId(c.request), token(epoch_), c.expires};
     switch (c.op) {
     case Op::TuneMemory:
-        cmd = TUNER_CMD_MEM_TUNE;
+        request.action = Action::MemoryTune;
         break;
     case Op::TuneFull:
-        cmd = TUNER_CMD_FULL_TUNE;
+        request.action = Action::FullTune;
         break;
     case Op::Bypass:
-        {const auto state=core_.state(now);cmd=state.mode==MODE_BYPASS?(state.tuningManaged?TUNER_CMD_CONTROLLED_MODE:TUNER_CMD_AUTO_MODE):TUNER_CMD_BYPASS;}
+        request.action = Action::ToggleBypass;
         break;
     case Op::Antenna:
-        if (c.index == 0)
-            cmd = TUNER_CMD_SELECT_ANT_A;
-        else if (c.index == 1)
-            cmd = TUNER_CMD_SELECT_ANT_B;
+        if (c.index < 0 || c.index >= backend_.capabilities().antennaPorts)
+            return {c.request, id_, Result::Invalid, {}};
+        request.action = Action::SelectAntenna;
+        request.antenna = uint8_t(c.index);
         break;
-    case Op::Mode:
-        if (c.index == 0)
-            cmd = TUNER_CMD_MANUAL_MODE;
-        else if (c.index == 1)
-            cmd = TUNER_CMD_AUTO_MODE;
-        else if (c.index == 2)
-            cmd = TUNER_CMD_CONTROLLED_MODE;
+    case Op::Mode: {
+        constexpr Action modes[] = {Action::SetManual, Action::SetAuto, Action::SetControlled};
+        if (c.index < 0 || unsigned(c.index) >= std::size(modes))
+            return {c.request, id_, Result::Invalid, {}};
+        request.action = modes[c.index];
         break;
+    }
     default:
         return {c.request, id_, Result::Unsupported, {}};
     }
-    if (!cmd)
-        return {c.request, id_, Result::Invalid, {}};
-    ldg::Request req;
-    req.target = token(epoch_);
-    uint64_t hash = 1469598103934665603ull;
-    for (auto b : c.request)
-        hash = (hash ^ uint8_t(b)) * 1099511628211ull;
-    req.id = token(hash);
-    req.command = cmd;
-    req.expires = c.expires;
-    unsigned index;
-    auto result = core_.submit(req, now, index);
+    const auto result = backend_.submit(request, now);
     return {c.request, id_,
-            result == ldg::Result::Success  ? Result::Accepted
-            : result == ldg::Result::Busy   ? Result::Busy
-            : result == ldg::Result::Unsafe ? Result::Unsafe
-                                            : Result::Failed,
-            ldg::resultName(result)};
+            result.status == Status::Accepted ? Result::Accepted
+            : result.status == Status::Busy   ? Result::Busy
+            : result.status == Status::Unsafe ? Result::Unsafe
+                                              : Result::Failed,
+            result.detail};
 }
 Result LdgTuner::progress(const Command &c, Millis) const {
-    uint64_t hash = 1469598103934665603ull;
-    for (auto b : c.request)
-        hash = (hash ^ uint8_t(b)) * 1099511628211ull;
-    auto *operation = operations_.find(token(hash));
-    if (!operation)
+    using tuner::Status;
+    const auto status = backend_.operation(requestId(c.request));
+    if (!status)
         return Result::Unknown;
-    if (operation->state == ldg::OperationState::Queued)
-        return Result::Accepted;
-    if (operation->state == ldg::OperationState::Running)
-        return Result::Running;
-    switch (operation->result) {
-    case ldg::Result::Success:
-        return Result::Success;
-    case ldg::Result::Expired:
-        return Result::Expired;
-    case ldg::Result::TargetChanged:
-        return Result::ContextChanged;
-    case ldg::Result::Unsafe:
-        return Result::Unsafe;
-    case ldg::Result::Cancelled:
-        return Result::Cancelled;
-    default:
-        return Result::Failed;
+    switch (*status) {
+    case Status::Accepted: return Result::Accepted;
+    case Status::Running: return Result::Running;
+    case Status::Success: return Result::Success;
+    case Status::Expired: return Result::Expired;
+    case Status::TargetChanged: return Result::ContextChanged;
+    case Status::Unsafe: return Result::Unsafe;
+    case Status::Cancelled: return Result::Cancelled;
+    default: return Result::Failed;
     }
 }
 void LdgTuner::tick(Millis now) {
@@ -354,7 +349,7 @@ void LdgTuner::tick(Millis now) {
     size_t n = io_.read(data, sizeof data);
     if (n)
         core_.feed(data, n, now);
-    core_.tick(now);
+    backend_.tick(now);
 }
 void LdgTuner::shutdown(Millis) {
     core_.pause(true);

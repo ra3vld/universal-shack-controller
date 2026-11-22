@@ -7,6 +7,7 @@
 // LDG's header names are distinct except protocol.hpp; its controller uses a
 // relative include resolved within its own component.
 #include "controller.hpp"
+#include "ldg_tuner_backend.hpp"
 namespace usc {
 class RotatorIo {
   public:
@@ -61,9 +62,11 @@ class LdgTuner final : public Device {
     uint64_t epoch_;
     ldg::Operations operations_;
     ldg::Controller core_;
+    ldg::TunerBackend backend_{core_};
     TunerIo &io_;
     bool transmitAllowed_ = false;
-    static ldg::Id token(uint64_t);
+    static tuner::Id token(uint64_t);
+    static tuner::Id requestId(std::string_view);
 
   public:
     LdgTuner(DeviceId, std::string, uint64_t, TunerIo &);
