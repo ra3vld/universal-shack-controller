@@ -439,7 +439,8 @@ void SetupView::buildButtonActionsPage() {
     for (auto p : proposal_.config.controls.as<JsonArray>())
         if (proposal_.id == (p["id"] | "")) {
             unsigned i = 0;
-            for (auto b : p["buttons"].as<JsonArray>()) {
+            const auto buttons = p["buttons"].as<JsonArray>();
+            for (auto b : buttons) {
                 const auto prefix = tr("Кнопка ", "Button ") + std::to_string(++i);
                 const std::string current = b["action"] | "";
                 for (const auto &action : buttonActions(proposal_.config, inputTarget_))

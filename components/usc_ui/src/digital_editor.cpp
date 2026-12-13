@@ -26,7 +26,8 @@ void SetupView::buildDigitalEditor() {
                     page(digitalBack_);
                 }
             });
-            if(diagram)lv_obj_set_width(b,366);if(v.used)lv_obj_add_state(b,LV_STATE_DISABLED);
+            if (diagram) lv_obj_set_width(b, 366);
+            if (v.used) lv_obj_add_state(b, LV_STATE_DISABLED);
         }
         button(root_,24,421,360,48,tr("Назад","Back"),0);actions_.back()->choose=[this]{page(digitalBack_);};return;
     }
@@ -91,7 +92,12 @@ void SetupView::buildDigitalEditor() {
                     }
                     device["matrix"][flag]=true;c=std::move(next);
                 } else {
-                    std::vector<Channel> old;for(auto ch:d[signal].as<JsonArrayConst>())old.push_back(decodeChannel(ch));d[signal].to<JsonArray>();d["matrix"][flag]=false;for(const auto &ch:old)releaseDigital(c,ch);
+                    std::vector<Channel> old;
+                    const auto channels = d[signal].as<JsonArrayConst>();
+                    for (auto ch : channels) old.push_back(decodeChannel(ch));
+                    d[signal].to<JsonArray>();
+                    d["matrix"][flag] = false;
+                    for (const auto &ch : old) releaseDigital(c, ch);
                 }
             });
             for(unsigned i=0;i<d[signal].size();++i) {

@@ -610,7 +610,8 @@ bool Factory::ingest(std::string_view peer, std::string_view bytes, Runtime &run
                 JsonDocument d;
                 if (!deserializeJson(d, bytes.data(), bytes.size()) &&
                     std::string_view(d["type"] | "") == "state") {
-                    for (auto value : d["state"]["devices"].as<JsonArrayConst>())
+                    const auto devices = d["state"]["devices"].as<JsonArrayConst>();
+                    for (auto value : devices)
                         binding.usc->ingest(value, d["state"]["now"] | 0u, now);
                     handled = true;
                 }

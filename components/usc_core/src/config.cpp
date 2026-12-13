@@ -146,7 +146,8 @@ std::string encodeConfig(const Configuration &c, bool secrets) {
         for (const char *key :
              {"wifiPassword", "mqttPassword", "password", "peerKey", "apPassword"})
             d["network"].remove(key);
-        for (auto peer : d["network"]["peers"].as<JsonArray>())
+        const auto peers = d["network"]["peers"].as<JsonArray>();
+        for (auto peer : peers)
             for (const char *key : {"password", "key"})
                 peer.remove(key);
     }

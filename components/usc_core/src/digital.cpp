@@ -193,7 +193,9 @@ HttpResponse Application::digitalRequest(JsonVariantConst d) {
                 if(!assignDigital(next,device[signal].add<JsonObject>(),selection,input,!input,jc4880p4Profile(),why))return fail(400,why);
             }
         } else if(!enabled) {
-            std::vector<Channel> old;for(auto ch:device[signal].as<JsonArrayConst>())old.push_back(decodeChannel(ch));
+            std::vector<Channel> old;
+            const auto channels = device[signal].as<JsonArrayConst>();
+            for (auto ch : channels) old.push_back(decodeChannel(ch));
             device[signal].to<JsonArray>();std::sort(old.begin(),old.end(),[](const auto &a,const auto &b){return a.channel>b.channel;});for(const auto &ch:old)releaseDigital(next,ch);
         }
         device["matrix"][flag]=enabled;
