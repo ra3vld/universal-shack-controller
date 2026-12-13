@@ -1,0 +1,30 @@
+name: USC firmware CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  jc4880p4:
+    name: Web assets and JC4880P4 firmware
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/build_web.py --check
+      - name: Build ESP32-P4 firmware
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.5.5
+          target: esp32p4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: usc-jc4880p4
+          path: build/universal_shack_controller.bin
+          if-no-files-found: error

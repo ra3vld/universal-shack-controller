@@ -5,6 +5,7 @@
 #include "usc/screen.hpp"
 #include "usc/frame.hpp"
 #include "web_assets.hpp"
+#include "pd3050_installer_page.hpp"
 #include "usb_api.hpp"
 #include "remote_api.hpp"
 #include "firmware.hpp"
@@ -77,7 +78,7 @@ struct Lock {
     }
 };
 bool beginUpdate() {
-    Lock lock;if(updating||app->setupEditing()||app->trial())return false;
+    Lock lock;if(updating||app->setupEditing()||app->trial()||usc::idf::rotatorIspActive())return false;
     if(!app->runtime().readyForUpdate(nowMs()))return false;
     updating=true;screen->cancel(nowMs());app->runtime().shutdown(nowMs());return true;
 }
@@ -324,11 +325,42 @@ esp_err_t handler(httpd_req_t *req) {
                     : path == "/style.css" ? "text/css"
                                            : "text/javascript");
     }
+    if (req->method == HTTP_GET && path == "/pd3050") {
+        httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+        return send(req, 200, {reinterpret_cast<const char *>(pd3050::installerPage), sizeof pd3050::installerPage},
+                    "text/html; charset=utf-8");
+    }
     if (!authorized(req))
         return send(req, 403, "{\"error\":\"authentication_required\"}");
+    if (path == "/api/pd3050-isp" && req->method == HTTP_POST) {
+        if (header(req, "X-PD3050-ISP") != "1")
+            return send(req, 403, "Доступ закрыт.", "text/plain; charset=utf-8");
+        char body[256];
+        if (!req->content_len || req->content_len > sizeof body)
+            return send(req, 400, "Неверный размер команды.", "text/plain; charset=utf-8");
+        size_t used = 0;
+        while (used < req->content_len) {
+            const int n = httpd_req_recv(req, body + used, req->content_len - used);
+            if (n <= 0) return ESP_FAIL;
+            used += n;
+        }
+        const std::string_view command(body, used);
+        pd3050::Reply reply;
+        {
+            Lock lock;
+            if (command.starts_with("open ") && (updating || app->setupEditing() || app->trial() ||
+                !app->runtime().readyForUpdate(nowMs())))
+                reply = pd3050::error(409, "Завершите движение, настройку или обновление пульта.");
+            else
+                reply = usc::idf::rotatorIspRequest(command);
+        }
+        return send(req, reply.status, {reply.text, reply.size}, "text/plain; charset=utf-8");
+    }
     if (path == "/api/v1/restart" && req->method == HTTP_POST) {
         {
             Lock lock;
+            if (usc::idf::rotatorIspActive())
+                return send(req, 409, "{\"error\":\"rotator_isp_active\"}");
             screen->cancel(nowMs());
             app->runtime().shutdown(nowMs());
             updating = true;

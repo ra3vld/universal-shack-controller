@@ -39,12 +39,21 @@ std::string node;
 esp_websocket_client_handle_t tci = nullptr;
 ldg::TciProtocol radio;
 SemaphoreHandle_t radioLock = nullptr;
+SemaphoreHandle_t serialLock = nullptr;
+pd3050::IspBridge rotatorIsp;
+struct SerialLock {
+    SerialLock() { xSemaphoreTake(serialLock, portMAX_DELAY); }
+    ~SerialLock() { xSemaphoreGive(serialLock); }
+};
 bool subscribed = false;
 TaskHandle_t networkTask = nullptr;
 constexpr size_t UdpBufferSize = 8192;
 struct SerialPeer {
     std::string id;
     uart_port_t port;
+    bool ttl = false;
+    uart_parity_t parity = UART_PARITY_DISABLE;
+    uart_stop_bits_t stop = UART_STOP_BITS_1;
     forkrot::HudUartDecoder decoder;
     std::unique_ptr<forkrot::HudUartTx> tx;
     forkrot::HudUartGate gate;
@@ -215,6 +224,9 @@ void worker(void *buffer) {
         legacyPoll(bytes.get(),UdpBufferSize,[](std::string_view peer,std::string_view data){enqueue(incoming,peer,data);});
         bluetoothPoll([](std::string_view peer,std::string_view data){enqueue(incoming,peer,data);});
         for (auto &peer : serial) {
+            SerialLock lock;
+            rotatorIsp.service(nowMs());
+            if (rotatorIsp.owns(peer.port)) continue;
             size_t available=0;uart_get_tx_buffer_free_size(peer.port,&available);
             const bool ready=peer.aux<0||bool(gpio_get_level(gpio_num_t(peer.aux)))==peer.readyHigh;
             peer.gate.service(nowMs(),peer.link,peer.aux>=0,ready,std::min(available,size_t(256)),*peer.tx,[&](const uint8_t *data,size_t size){return size_t(std::max(0,uart_write_bytes(peer.port,data,size)));});
@@ -282,7 +294,8 @@ void worker(void *buffer) {
                         mqttPublish(topic, payload, 0, false);
                     }
                 } else if (transport == "uart" || transport == "rs485") {
-                    for(auto &link:serial)if(link.id==packet->peer)
+                    SerialLock lock;
+                    for(auto &link:serial)if(link.id==packet->peer && !rotatorIsp.owns(link.port))
                         link.tx->enqueue(reinterpret_cast<const uint8_t *>(packet->data.data()),packet->data.size());
                 } else if (transport == "mqtt") {
                     if (mqttService().status().connected) {
@@ -348,7 +361,8 @@ bool networkStart(const Configuration &c) {
     incoming = xQueueCreate(16, sizeof(Packet *));
     outgoing = xQueueCreate(16, sizeof(Packet *));
     radioLock = xSemaphoreCreateMutex();
-    if (!incoming || !outgoing || !radioLock)
+    serialLock = xSemaphoreCreateMutex();
+    if (!incoming || !outgoing || !radioLock || !serialLock)
         return false;
     node = networkNode(config);
     if (!wifiStart(config.network))
@@ -394,6 +408,9 @@ bool networkStart(const Configuration &c) {
         if (transport == "rs485" && uart_set_mode(port, UART_MODE_RS485_HALF_DUPLEX) != ESP_OK)
             return false;
         SerialPeer link;link.id=p["id"]|"";link.port=port;link.tx=std::make_unique<forkrot::HudUartTx>();
+        link.ttl = transport == "uart";
+        link.parity = uart.parity;
+        link.stop = uart.stop_bits;
         link.aux=p["aux"]|-1;link.readyHigh=p["readyHigh"]|true;link.link.baud=p["baud"]|115200u;link.link.intervalMs=p["intervalMs"]|100u;link.link.frameBits=9+(parity!=0)+(p["stopBits"]|1u);
         link.tx->setPaced(link.aux>=0||link.link.paced());
         if(link.aux>=0)gpio_set_direction(gpio_num_t(link.aux),GPIO_MODE_INPUT);
@@ -424,7 +441,47 @@ bool networkStart(const Configuration &c) {
     buffer.release();
     return true;
 }
+bool rotatorIspActive() {
+    if (!serialLock) return false;
+    SerialLock lock;
+    return rotatorIsp.active();
+}
+pd3050::Reply rotatorIspRequest(std::string_view command) {
+    if (!networkTask) return pd3050::error(503, "Сетевой UART недоступен.");
+    SerialLock lock;
+    if (command == "ports") {
+        pd3050::Reply reply;
+        for (const auto &peer : serial) {
+            if (!peer.ttl || peer.id.size() + 1 >= sizeof reply.text - reply.size) continue;
+            std::memcpy(reply.text + reply.size, peer.id.data(), peer.id.size());
+            reply.size += peer.id.size();
+            reply.text[reply.size++] = '\n';
+        }
+        return reply;
+    }
+    if (command.starts_with("open ")) {
+        for (auto &peer : serial) {
+            if (!peer.ttl || peer.id != command.substr(5)) continue;
+            const auto reply = rotatorIsp.open(peer.port, peer.link.baud, peer.parity, peer.stop, nowMs());
+            if (reply.status == 200) {
+                peer.decoder.clear();
+                peer.tx->~HudUartTx();
+                new (peer.tx.get()) forkrot::HudUartTx();
+                peer.tx->setPaced(peer.aux >= 0 || peer.link.paced());
+                peer.gate = {};
+            }
+            return reply;
+        }
+        return pd3050::error(409, "Выберите настроенное TTL UART-устройство.");
+    }
+    return rotatorIsp.request(command, nowMs());
+}
 bool networkSend(std::string_view peer, std::string_view data) {
+    if (serialLock) {
+        SerialLock lock;
+        for (const auto &link : serial)
+            if (link.id == peer && rotatorIsp.owns(link.port)) return false;
+    }
     return enqueue(outgoing, peer, data);
 }
 unsigned networkStackFree() {
