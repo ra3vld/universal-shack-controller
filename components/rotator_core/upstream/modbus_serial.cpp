@@ -69,11 +69,13 @@ bool SerialPort::begin(unsigned port,int rx,int tx,int de,const UartConfig &line
 }
 bool SerialPort::read(Frame &f){return state_ && xQueueReceive(static_cast<State *>(state_)->frames,&f,0)==pdTRUE;}
 bool SerialPort::idle() const {
-  if(!state_)return false;auto &s=*static_cast<State *>(state_);
+  if(!state_)return false;
+  auto &s=*static_cast<State *>(state_);
   return !__atomic_load_n(&s.tx,__ATOMIC_ACQUIRE) && uint32_t(now()-__atomic_load_n(&s.last,__ATOMIC_ACQUIRE))>=t35(s.baud,s.bits);
 }
 bool SerialPort::send(const Frame &f) {
-  if(!f.valid()||!idle())return false;auto &s=*static_cast<State *>(state_);
+  if(!f.valid()||!idle())return false;
+  auto &s=*static_cast<State *>(state_);
   __atomic_store_n(&s.tx,1u,__ATOMIC_RELEASE);
   const int n=uart_write_bytes(s.port,f.data,f.size);
   if(n!=f.size){__atomic_add_fetch(&s.rejected,1u,__ATOMIC_RELAXED);return false;}
